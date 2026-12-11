@@ -1,0 +1,1031 @@
+% =============================================================================
+% Boosting FP64 Linear Algebra on Apple Silicon with GPU Neural Accelerators
+% via the Ozaki-II Scheme  (arXiv manuscript)
+% Primary results and their protocol: results/m5_pro_v1_release_remeasure.md.
+% =============================================================================
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[scaled=0.90]{helvet}
+\usepackage{microtype}
+
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hyphens]{url}
+\def\UrlBreaks{\do\/\do-\do\_\do\.\do\?\do\&\do\=}
+\def\UrlBigBreaks{}
+\def\UrlNoBreaks{\do\(\do\[\do\{\do\<\do\:}
+\Urlmuskip=0mu plus 1mu
+\usepackage{adjustbox}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,fit,backgrounds}
+\pgfplotsset{compat=1.18}
+
+% --- Colors used inside the vector figures ---
+\definecolor{navy}{HTML}{163866}
+\definecolor{ink}{HTML}{0F172A}
+\definecolor{slate}{HTML}{475569}
+\definecolor{muted}{HTML}{64748B}
+\definecolor{cerulean}{HTML}{0284C7}
+\definecolor{ceruleandk}{HTML}{0369A1}
+\definecolor{teal}{HTML}{0F766E}
+\definecolor{amber}{HTML}{D97706}
+\definecolor{amberdk}{HTML}{B45309}
+\definecolor{crimson}{HTML}{DC2626}
+\definecolor{crimsondk}{HTML}{B91C1C}
+\definecolor{tint}{HTML}{F8FAFC}
+\definecolor{bluetint}{HTML}{EFF6FF}
+\definecolor{tealtint}{HTML}{F0FDFA}
+\definecolor{ambertint}{HTML}{FFFBEB}
+\definecolor{rosetint}{HTML}{FEF2F2}
+\definecolor{rulecol}{HTML}{CBD5E1}
+\definecolor{gridcol}{HTML}{E2E8F0}
+
+\usepackage[colorlinks=true,linkcolor=navy,citecolor=navy,urlcolor=navy]{hyperref}
+\hypersetup{
+  pdftitle={Boosting FP64 Linear Algebra on Apple Silicon with GPU Neural Accelerators via the Ozaki-II Scheme},
+  pdfauthor={Huanyu Zhang},
+}
+\urlstyle{same}
+% Prevent orphan line breaks right after "http://" or "https://" while keeping path slashes breakable
+\makeatletter
+\g@addto@macro\UrlSpecials{\do\:{\Url@colon}}
+\def\Url@colon{\mathord{\mathchar`\:}\@ifnextchar/{\Url@slashone}{}}
+\def\Url@slashone/{\@ifnextchar/{\Url@slashtwo}{\mathbin{\mathchar`\/}}}
+\def\Url@slashtwo/{\mathord{\mathchar`\/}\mathopen{\mathchar`\/}}
+\makeatother
+\providecommand{\doi}[1]{DOI~\href{https://doi.org/#1}{\nolinkurl{#1}}}
+
+\captionsetup{font=small, labelfont=bf}
+\setlist[itemize]{leftmargin=1.5em}
+\setlist[enumerate]{leftmargin=1.5em}
+\clubpenalty=10000
+\widowpenalty=10000
+\displaywidowpenalty=10000
+\makeatletter
+\newcommand{\FloatBarrier}{\par\ifx\@deferlist\@empty\else\ifdim\pagetotal>\z@\newpage\fi\fi}
+\makeatother
+
+% Helpers kept for the figure files
+\newcommand{\tabhead}[1]{\bfseries #1}
+\newcommand{\rowalt}{}
+\newcommand{\rowhi}{}
+\newcommand{\caltCell}{}
+\newcommand{\chiCell}{}
+\pgfplotsset{
+  paper axis/.style={
+    axis line style={slate, line width=0.6pt},
+    tick style={slate, line width=0.5pt},
+    xtick pos=bottom,
+    ytick pos=left,
+    major grid style={gridcol, line width=0.45pt},
+    xlabel style={text=ink, font=\sffamily\scriptsize\bfseries},
+    ylabel style={text=ink, font=\sffamily\scriptsize\bfseries},
+    tick label style={text=slate, font=\sffamily\scriptsize},
+  }
+}
+
+% Bilingual captions in the figure files: English here, Chinese in main_zh.tex
+\newcommand{\bicaption}[2]{\caption{#1}}
+
+% Paragraph tags (shared with main_zh.tex)
+\newif\ifshowtags
+\showtagsfalse
+\newcommand{\ptag}[1]{\ifshowtags\textcolor{gray}{\scriptsize[#1]}~\fi}
+
+\begin{document}
+
+\begin{center}
+  {\Large\bfseries
+    Boosting FP64 Linear Algebra on Apple Silicon\\[2pt]
+    with GPU Neural Accelerators via the Ozaki-II Scheme\par}
+  \vspace{8pt}
+  {\large Huanyu Zhang\par}
+  \vspace{3pt}
+  {\small
+    Department of Physics, The University of Tokyo, Hongo, Tokyo 113-0033, Japan\\[1pt]
+    \texttt{zhang@dyn.phys.s.u-tokyo.ac.jp}\par}
+\end{center}
+
+% =============================================================================
+\begin{abstract}
+\noindent
+\ptag{0.1}Apple's Pro and Max chips give their CPUs far more memory bandwidth
+than most consumer x86 processors: on an Apple M5 Pro, the 18 CPU cores sustain
+255~GB/s from DRAM, a level usually associated with server sockets.
+Bandwidth-bound scientific kernels run well as a result, but dense FP64 linear
+algebra is limited by arithmetic: even with the matrix units of Arm's Scalable
+Matrix Extension (SME), the CPU's modeled FP64 ceiling is 1.68~TFLOPS, and
+Apple's Accelerate library sustains 0.52~TFLOPS in DGEMM at order 8192.
+The Neural Accelerators that Metal~4 exposes on M5-generation GPUs offer a way
+past this limit: like other matrix units, they gain more throughput from
+narrower operands than operand width alone predicts, reaching 60.4~TOPS in INT8,
+$7.6\times$ the GPU's FP32 vector rate.
+To turn this integer throughput into FP64, the Ozaki-II scheme reduces an
+FP64 matrix product to $s$ INT8 matrix products modulo pairwise coprime
+integers; on large matrices, the encoding and reconstruction around these
+products cost little in comparison, so effective FP64 throughput approaches
+$1/s$ of the INT8 rate.
+In this paper, we present \texttt{Metal-Ozaki-FP64}, an open-source library
+built on this path.
+At $s = 16$ and order 8192, real DGEMM reaches 3.57~TFLOPS, 95\% of this bound,
+$6.9\times$ Accelerate and $2.1\times$ the CPU's FP64 ceiling.
+Because arithmetic modulo each modulus is exact, Ozaki-II also admits subcubic
+algorithms such as Strassen--Winograd and Smirnov, which raise throughput by
+13--19\% at orders 12k to 16k without changing any output bit.
+We also provide a three-stage dense linear solver that refines low-precision GPU
+factorizations in FP64.
+On well-conditioned systems of order 16k with one right-hand side, it reaches
+effective rates of 9.1~TFLOPS for LU and 10.9~TFLOPS for Cholesky,
+$20$--$23\times$ Accelerate and $10.7$--$14.0\times$ our SME+NEON CPU
+solver.
+\end{abstract}
+
+% =============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+\ptag{1.1}Apple's Pro and Max chips have made personal machines credible hosts
+for scientific computing, largely through their memory system.
+Most consumer x86 processors use two 64-bit memory channels, which peak at about
+90~GB/s with DDR5-5600, whereas these Apple chips use wider memory buses.
+On an M5 Pro, the 18 CPU cores sustain 255~GB/s in the STREAM copy
+kernel~\cite{mccalpin1995stream}, over three quarters of the 333~GB/s
+theoretical peak of a server socket with eight DDR5-5200 channels.
+Bandwidth-bound kernels---sparse products, stencils, and the residual and
+triangular-solve phases of dense linear solvers---therefore run at bandwidths
+otherwise found in servers.
+Many scientific codes, however, also rely on dense FP64 linear algebra, often in
+complex arithmetic, as in nonequilibrium Green's-function
+simulations~\cite{schuler2020nessi,kunzel2026nessi2}.
+
+\ptag{1.2}Dense FP64 linear algebra---matrix products and the LU and Cholesky
+factorizations built on them---gains little from this bandwidth, because its
+matrix products are limited by arithmetic.
+The NEON units of all 18 cores provide 1.02~TFLOPS in FP64, and the three
+matrix units that implement Arm's Scalable Matrix Extension (SME), one shared by
+each six-core cluster, raise the CPU's FP64 ceiling to 1.68~TFLOPS, as modeled
+for one SME worker per cluster and NEON on the other 15
+cores~\cite{zhang2026sme}.
+In practice, DGEMM at order 8192 sustains 0.52~TFLOPS in Apple's Accelerate
+library and 0.82~TFLOPS in 18-thread OpenBLAS.
+The GPU cannot take this work over directly: Metal offers no FP64 arithmetic on
+Apple GPUs, and frameworks such as MLX run FP64 operations only on the
+CPU~\cite{mlxdtypes}.
+Dense FP64 linear algebra is thus the part of a scientific workload that Apple
+Silicon serves least well.
+
+\ptag{1.3}What Apple Silicon does offer in abundance is low-precision matrix
+arithmetic, because matrix hardware scales with precision differently from
+vector hardware.
+On vector units, halving the operand width doubles the number of elements per
+register and roughly doubles throughput; we call this
+\emph{operand-width-proportional scaling}.
+The M5 Pro's NEON units follow it, running FP32 at twice their FP64 rate,
+whereas its SME units run FP32 at four times their FP64 rate, because an outer
+product of vectors with twice as many elements performs four times as many
+multiply-adds~\cite{arm2022sme,remke2024sme,deng2026sme,zhang2026sme}.
+The M5 generation brings such matrix hardware to the GPU: Metal~4 exposes
+Neural Accelerators, designed for machine learning, that multiply
+low-precision matrices including 8-bit integers
+(INT8)~\cite{applempp2026,tzakharko}.
+On the M5 Pro they reach 60.4~TOPS in INT8 at order 8192, $7.6\times$ the GPU's
+FP32 rate of 8.0~TFLOPS, which comes from its vector units; operand width alone
+would predict $4\times$.
+
+\ptag{1.4}The Ozaki-II scheme~\cite{ozaki2026ozaki2} makes this integer
+throughput usable for FP64 matrix products.
+It scales each row of $A$ and each column of $B$ by a power of two and truncates
+the entries to integers; with exact integer reconstruction, the product
+can be formed as an exact integer product followed by a single rounding, so
+truncating the scaled inputs is the only other source of error.
+To compute that integer product with INT8 hardware, it chooses $s$ pairwise
+coprime moduli no larger than 256, multiplies the remainders of the two integer
+matrices modulo each of them, and reconstructs the exact integer product with
+the Chinese remainder theorem.
+Each modulus adds one INT8 matrix product, so the cost grows linearly in $s$,
+whereas earlier slicing schemes need a number of products quadratic in the
+slice count~\cite{ozaki2012,ootomo2024}; on well-scaled inputs, $s = 16$
+is already more accurate than a native FP64 DGEMM
+(Section~\ref{sec:eval_accuracy}).
+Around the products sits peripheral work: scaling the inputs, encoding them
+into $s$ remainder matrices, and reconstructing and rounding the output.
+For an $M \times K$ by $K \times N$ product, this peripheral work scales as
+$O(s(MK + KN + MN))$, whereas the modular products scale as $O(sMNK)$, so on
+large matrices effective FP64 throughput approaches $1/s$ of the INT8 rate.
+On the M5 Pro, that bound is 3.77~TFLOPS at $s = 16$, about $7\times$
+Accelerate and $2.2\times$ the CPU's FP64 ceiling.
+The margin over Accelerate is wide, but the margin over the CPU's FP64 ceiling
+is only about $2\times$, small enough that three costs can consume it:
+peripheral work, which we keep on the GPU; fixed submission latency,
+which we amortize across small or repeated calls; and the panel factorizations
+that solvers leave on the CPU, which we overlap with GPU trailing updates.
+
+\input{figures/fig1_headline}
+
+\ptag{1.5}In this work, we present \texttt{Metal-Ozaki-FP64}, an open-source
+C11, Metal, and Python library that brings FP64 matrix products and dense
+linear solvers to the Neural Accelerators; Figure~\ref{fig:headline} summarizes its
+results.
+Our contributions are:
+\begin{itemize}
+  \item \textbf{FP64 matrix multiplication near the INT8 hardware bound.} Real DGEMM reaches
+  3.57~TFLOPS at $s = 16$ on order-8192 matrices, 95\% of the bound:
+  $6.9\times$ Accelerate and $2.1\times$ the CPU's FP64 ceiling.
+  The $s = 14$ throughput setting reaches 4.06~TFLOPS, and complex ZGEMM
+  reaches 6.20~TFLOPS at $s = 18$, 92\% of its bound, with the 2M
+  algorithm~\cite{caday2026twom}.
+  \item \textbf{Bit-exact subcubic multiplication.} Because Ozaki-II forms its
+  products exactly in modular arithmetic, subcubic Strassen--Winograd and
+  Smirnov schemes apply without changing any output bit. They add 13--19\% at
+  orders 12k to 16k (where $\text{k} = 1{,}024$ throughout), reaching
+  3.87~TFLOPS at $s = 16$ and 4.43~TFLOPS at $s = 14$, and trade speed for
+  memory in steps when their workspace is capped.
+  \item \textbf{A three-stage dense linear solver (LU and Cholesky).} It factors
+  with 16-bit trailing updates on the accelerators and FP32 panels on the CPU,
+  refines in FP64, and falls back to Ozaki-II updates when the input range or
+  the refinement requires it. On well-conditioned systems of order 16k with one
+  right-hand side, it reaches effective rates of 9.1 (LU) and 10.9~TFLOPS
+  (Cholesky): $20$--$23\times$ Accelerate, $16$--$19\times$ 18-thread
+  OpenBLAS, and $10.7$--$14.0\times$ our SME+NEON CPU solver.
+\end{itemize}
+Section~\ref{sec:limits} reports where the approach does not pay off: inputs
+with wide exponent ranges, earlier GPU generations without integer matrix
+units, and three optimizations that failed.
+
+% =============================================================================
+\section{Background}
+\label{sec:background}
+
+\subsection{Arithmetic Units of the M5 Pro}
+\label{sec:platform}
+
+\ptag{2.1}Our evaluation machine is an Apple M5 Pro with 64~GiB of unified
+memory.
+Its 18 CPU cores form one P cluster and two M clusters of six cores each, as
+the macOS I/O Registry labels them; Apple markets the same cores as six Super
+and twelve Performance cores.
+We use the registry names because the twelve Performance cores sit in the M
+clusters, not in the P cluster.
+Each cluster shares one SME unit, and the P-cluster unit issues outer products
+four times as fast as each M-cluster unit~\cite{zhang2026sme}.
+Each of the 20 GPU cores integrates a Neural Accelerator, which Metal~4 exposes
+through the \texttt{matmul2d} operation of Metal Performance
+Primitives~\cite{applempp2026}.
+CPU and GPU share one physical memory and a 24~MiB system-level cache, so the
+GPU reads and writes caller arrays in place when they are page-aligned and
+page-sized.
+
+\ptag{2.2}The integer path of the Neural Accelerators accumulates INT8
+products exactly in 32-bit integers.
+We verified exact accumulation up to inner dimension 131{,}071, the largest at
+which products of $-128$ by $-128$ cannot overflow 32 bits, and partition the
+inner dimension into blocks of at most 65{,}536 as a safety margin.
+At order 8192, with $64\times 64$ tiles, the INT8 rate reaches 60.38~TOPS,
+which we use as the reference for the bounds below.
+
+\ptag{2.3}This integer matrix path is specific to M5-generation GPUs.
+M1--M4 GPUs have no integer matrix units, so Metal lowers INT8 matrix
+operations onto FP32 arithmetic, whose 24-bit significand limits exact
+accumulation to inner dimension 1024.
+The library still runs on these GPUs and produces the same output bits as on
+the M5 Pro, but there it is slower than the CPU (Section~\ref{sec:limits}).
+
+\subsection{The Ozaki-II Scheme}
+\label{sec:ozaki}
+
+\ptag{2.4}For $A \in \mathbb{R}^{M \times K}$ and $B \in \mathbb{R}^{K \times N}$,
+Ozaki-II~\cite{ozaki2026ozaki2,uchino2025sc} scales row $i$ of $A$ by
+$2^{p_i}$ and column $j$ of $B$ by $2^{q_j}$ and truncates the entries toward
+zero, giving integer matrices $A'$ and $B'$.
+For pairwise coprime moduli $m_0,\dots,m_{s-1} \le 256$ with product $P$, it
+chooses the exponents so that the exact integer product $Z = A'B'$ satisfies
+\begin{equation}
+  \lvert Z_{ij} \rvert < P/2,
+  \qquad
+  P = \prod_{t=0}^{s-1} m_t .
+  \label{eq:crt_range}
+\end{equation}
+For each modulus, it reduces $A'$ and $B'$ to signed 8-bit remainders $A_t$
+and $B_t$ and forms $Z_t = A_t B_t \bmod m_t$ with an INT8 matrix product.
+The Chinese remainder theorem then recovers $Z$, and one rounding gives the
+result:
+\begin{equation}
+  Z_{ij} = \biggl( \sum_{t=0}^{s-1} Z_{t,ij}\, w_t \frac{P}{m_t} \biggr)
+  \mathbin{\mathrm{mod}_{\mathrm{sym}}} P,
+  \qquad
+  \widehat{C}_{ij} = \mathrm{fl}\bigl( 2^{-(p_i + q_j)} Z_{ij} \bigr),
+  \label{eq:crt_recon}
+\end{equation}
+where $w_t \equiv (P/m_t)^{-1} \pmod{m_t}$ and
+$\mathrm{mod}_{\mathrm{sym}}\,P$ returns the residue of smallest magnitude.
+
+\ptag{2.5}With exact integer reconstruction, CRT recovers $Z_{ij}$ exactly
+while $\lvert Z_{ij} \rvert < P/2$, so error arises only from truncating the
+scaled inputs and from the final rounding to FP64, and $P$ bounds the scaled
+integer products.
+We use the first $s$ moduli of the sequence in~\cite{ozaki2026ozaki2}
+($256, 255, 253, 251, 247, 239, \dots$, extended with smaller primes beyond
+$s = 16$) and its fast scaling mode, which chooses the exponents from row and
+column norms through the Cauchy--Schwarz inequality and needs no extra INT8
+product~\cite{ozaki2026ozaki2,uchino2025sc,gemmul8}.
+With $s = 14$ moduli, $P$ provides 108 bits of exact integer headroom
+($\lfloor\log_2(P/2)\rfloor$), and $s = 16$ provides 124 bits, at one
+INT8 product per modulus.
+On the M5 Pro, the $(60.38/s)$~TFLOPS bound therefore falls from 4.31~TFLOPS at
+$s = 14$ to 3.77~TFLOPS at $s = 16$ and 3.02~TFLOPS at $s = 20$, while the CPU's
+FP64 ceiling stays at 1.68~TFLOPS.
+We use $s = 16$ as the FP64 default and report $s = 14$ as a throughput
+setting.
+
+% =============================================================================
+\section{Design}
+\label{sec:design}
+
+\input{figures/fig2_architecture}
+
+\ptag{3.0}Figure~\ref{fig:architecture} shows how the library divides work.
+Products and the trailing updates of factorizations run on the GPU;
+factorization panels, residual checks, small products, and inputs with
+non-finite values run on the CPU.
+Both read the same memory, so no data is copied between them when arrays are
+page-aligned and page-sized.
+
+\subsection{Resource Profiles and Memory}
+\label{sec:memory}
+
+\ptag{3.0a}Because the library shares the machine with interactive
+applications, it offers three resource profiles; all three return the same
+bits when a product fits and share the same backward-error target
+on solvers.
+The default balanced profile runs CPU work on 14 of the 18 cores, limits the
+GPU workspace to half of the working set that Metal recommends, which scales
+with device memory (51.8~GiB on our 64~GiB machine, so 25.9~GiB), and releases
+large idle buffers after each call.
+The background profile tightens these limits, and the performance profile
+lifts them, keeping its buffers for reuse until the caller releases them or
+memory runs critically low.
+
+\ptag{3.0b}Each part of the library stays within these limits in its own way.
+The balanced and background profiles split standard products into outer
+blocks above order 4096 and 2048, respectively, instead of 8192; at order 8192,
+balanced thus needs a quarter of the workspace.
+The subcubic path, which normally keeps the remainder matrices of the whole
+product (Section~\ref{sec:fastmm}), gives them up in as many as three steps:
+it first forms its block combinations directly from the FP64 inputs, a few
+moduli at a time, instead of storing the remainder matrices of $A$ and $B$; it
+then splits the product into outer blocks and applies Winograd within each;
+and if the product still does not fit, it hands it to the standard path.
+The solvers keep a 16-bit copy of large matrices on the GPU; if it does not fit,
+they skip Stage~1 and, unless the caller requires the GPU, factor and refine in
+FP64 on the CPU.
+
+\subsection{FP64 Matrix Multiplication on Metal 4}
+\label{sec:products}
+
+\ptag{3.1}A standard product runs in four steps (Figure~\ref{fig:pipeline}a).
+The first step computes the power-of-two scale factors and checks the inputs
+for NaN and infinity.
+The second encodes $A$ and $B$ into $s$ planes of 8-bit remainders each.
+The third runs one \texttt{matmul2d} INT8 product per modulus and reduces each
+32-bit accumulator modulo $m_t$ in registers, so only 8-bit remainders are
+written.
+The fourth reconstructs $Z$ with 32-bit integer arithmetic and rounds it to
+FP64; it avoids 64-bit integer multiplications, which are slow on the GPU.
+With the performance profile, products up to order 8192 run without outer
+blocking in one or a few overlapped command buffers; larger products are split
+into outer blocks along $M$, $N$, and $K$, because at order 16k an unblocked
+product runs at half its order-8192 rate, likely from poor cache and TLB
+locality.
+
+\ptag{3.2}The interface follows BLAS:
+$C \leftarrow \alpha\,\mathrm{op}(A)\,\mathrm{op}(B) + \beta C_0$ for row- and
+column-major, transposed, and strided operands.
+The scalar $\alpha$ multiplies the wide integer before the single rounding.
+When $\beta \neq 0$, the shader computes $\beta C_0$ and the final sum with
+integer routines that reproduce FP64 arithmetic bit for bit; when $\beta = 0$,
+it never reads $C_0$.
+Inputs with NaN or infinity are detected before anything is written to $C$;
+automatic dispatch then hands the call to a CPU library, so IEEE semantics are
+preserved.
+The same entry points also serve unmodified programs by interposing their BLAS
+calls, and MLX through an FP64 primitive (Figure~\ref{fig:architecture}).
+
+\ptag{3.3}Building on CRT-based complex multiplication~\cite{uchino2026zgemm}, we
+adopt the 2M algorithm~\cite{caday2026twom,gemmul8}: moduli whose
+prime factors are all $1 \bmod 4$ admit a modular square root $i_t$ of $-1$,
+so evaluating the operands at $A_{\mathrm{re}} \pm i_t A_{\mathrm{im}}$ and
+$B_{\mathrm{re}} \pm i_t B_{\mathrm{im}}$ recovers the complex product in two
+real INT8 matrix multiplications per modulus (hence ``2M'') instead of four
+(the standard 4M expansion).
+These moduli ($241, 233, 229, 221, \dots$) are smaller than the real ones, so
+complex products use $s = 18$, which provides 129 bits of exact integer
+headroom where $s = 16$ real moduli provide 124.
+Since a complex product counts $8N^3$ operations but needs only two INT8
+products per modulus, its bound is $(2 \times 60.38/s)$~TFLOPS, 6.71~TFLOPS at
+$s = 18$.
+Because sharing one scale across real and imaginary parts loses bits when
+their magnitudes diverge, an on-device check automatically falls back to the
+4M path before any write to $C$.
+
+\ptag{3.4}For small or repeated multiplications, fixed GPU submission latency and
+redundant operand encoding dominate runtime rather than matrix arithmetic.
+To amortize submission overhead, our batched interface packs many independent
+small products into a single Metal command buffer (for example, 256 products
+of order 96 run $24\times$ faster batched than as separate calls).
+For repeated products $A_i B$ sharing the same right-hand operand, a prepared
+handle keeps the encoded INT8 remainder planes of $B$ resident on the GPU,
+eliminating repeated scaling and encoding of $B$.
+
+\subsection{Bit-Exact Subcubic Multiplication}
+\label{sec:fastmm}
+
+\ptag{3.5}Strassen-like algorithms~\cite{strassen1969,winograd1971} partition
+$A_t$ and $B_t$ into sub-blocks, form $R$ linear combinations $U_r(A_t)$ and
+$V_r(B_t)$ ($r = 1,\dots,R$), compute fewer sub-products
+$Q_r = U_r(A_t)V_r(B_t)$, and linearly recombine them into $Z_t$.
+In floating point, these combinations change how rounding errors
+accumulate~\cite{higham1990fast}, which keeps them out of most scientific
+libraries.
+The products in step three, however, are computed in $\mathbb{Z}/m_t\mathbb{Z}$,
+where addition and multiplication are exact.
+A bilinear identity that holds over the integers also holds modulo $m_t$
+whenever every constant it divides by is invertible modulo $m_t$, so a subcubic
+algorithm returns the same remainder matrix $Z_t$ as the standard product and
+the FP64 output is identical bit for bit.
+Exact linear algebra over prime fields relies on the same
+principle~\cite{dumas2008fflas}.
+
+\input{figures/fig3_ozaki_fastmm}
+
+\ptag{3.6}We implement two schemes (Figure~\ref{fig:pipeline}b).
+Strassen--Winograd $\langle 2,2,2;7\rangle$ multiplies $2 \times 2$ block
+matrices with 7 instead of 8 block products and needs no division, so it
+applies to every modulus, including $m_0 = 256$.
+Smirnov's scheme $\langle 3,3,6;40\rangle$~\cite{smirnov2013} multiplies a
+$3 \times 3$ by a $3 \times 6$ block matrix with 40 instead of 54 block
+products; its only division is by 8, which is invertible modulo every odd
+modulus, and the even modulus falls back to Winograd.
+The automatic mode chooses between the two from the problem size and the
+available memory.
+
+\ptag{3.7}Unlike the standard path, the subcubic path needs no outer blocking
+for speed, because its recursion already cuts the product into blocks of at
+most half the order.
+It does, however, keep the remainder matrices of $A$, $B$, and the output for
+the whole product, so at order 16k it needs about 13~GiB for a real product
+and 29~GiB for a complex one, against 3 and 7~GiB for the standard path; under
+a memory cap, it trades speed for memory (Section~\ref{sec:memory}).
+Because of this memory cost, the subcubic path is opt-in; default products and
+solvers use the standard path.
+
+\subsection{A Three-Stage Hybrid Linear Solver}
+\label{sec:solvers}
+
+\ptag{3.8}A blocked LU or Cholesky factorization alternates between a narrow
+panel, which costs $O(m n_b^2)$ for $m$ remaining rows and panel width $n_b$,
+and a trailing update, which costs $O(m^2 n_b)$.
+We factor panels on the CPU with our SME+NEON kernels and run trailing updates
+on the GPU.
+A fast GPU turns the panels into the bottleneck, so CPU speed matters:
+running purely on the CPU, our SME+NEON solver is 1.6--2.4$\times$ faster than
+Accelerate on our four test systems, and in the hybrid solver it makes wide
+panels, 512 to 1536 columns, affordable.
+In LU, the GPU updates the next panel first, so the CPU can factor it while
+the GPU updates the rest of the matrix (Figure~\ref{fig:solver_arch}a--b).
+In Cholesky, the GPU updates only the lower triangle and leaves the strict
+upper triangle of $A$ unchanged.
+
+\ptag{3.8a}Placing one SME worker on each cluster takes care, because macOS
+offers no public interface for pinning threads to cores or clusters: its
+quality-of-service (QoS) classes select a core type but not a particular
+cluster~\cite{appleqos,zhang2026sme}.
+Our default scheduler uses only public interfaces.
+It places workers with QoS classes and elects one SME worker per cluster from
+short timing probes, which reveal when two workers share an SME unit.
+An optional scheduler instead reads each thread's cluster from the
+\texttt{TPIDR\_EL0} register, where macOS stores CPU and cluster numbers as an
+undocumented detail~\cite{xnu_tsd,zhang2026sme}.
+The two reach nearly the same throughput: within 0.6\% on DGEMM and within
+about 7\% on the four CPU solvers, with neither consistently ahead.
+
+\ptag{3.9}Unlike a product, a linear solve can check its own answer through
+the residual, so the solver can also use the accelerators' 16-bit path.
+The Neural Accelerators multiply 16-bit floating-point matrices (FP16 and
+BF16) at 31.3~TFLOPS for order 8192, $3.9\times$ the GPU's FP32 vector rate.
+A factorization in 16-bit precision is not accurate enough by itself, so we
+use it to precondition FP64 iterative refinement: GMRES for
+LU~\cite{carson2018gmres,haidar2018hplmxp} and preconditioned conjugate
+gradients (CG) for Cholesky~\cite{higham2021spd}.
+Following mixed-precision iterative
+refinement~\cite{buttari2007ir,abdelfattah2021,higham2022}, all residual
+evaluations stay in FP64.
+Each residual $r = b - A\hat{x}$ is a bandwidth-bound matrix--vector product:
+at the CPU's 255~GB/s it takes under 10~ms for a real system of order 16k,
+a small fraction of a full solve.
+Stages~1 and~2 target a default scaled backward error used by
+HPL~\cite{petitet2018hpl}
+\begin{equation}
+  \eta =
+  \frac{\lVert b - A\hat{x} \rVert_\infty}
+       {N \epsilon_{64} \bigl(\lVert A \rVert_\infty \lVert \hat{x} \rVert_\infty + \lVert b \rVert_\infty\bigr)},
+  \qquad \epsilon_{64} = 2^{-52},
+  \label{eq:hpl}
+\end{equation}
+of at most 0.01, well below the HPL threshold of 16; complex systems use the
+same expression with entry moduli.
+HPL uses the unit roundoff $2^{-53}$ in place of $\epsilon_{64}$, so our
+$\eta$ is half the value HPL would report.
+
+\input{figures/fig4_solver_pipeline}
+
+\ptag{3.10}The solver tries three stages in turn (Figure~\ref{fig:solver_arch}c):
+\begin{enumerate}
+  \item \textbf{16-bit updates.} The CPU factors panels in FP32, while on large
+  systems the trailing matrix stays on the GPU in FP16, or in BF16 for real
+  Cholesky factorizations of order 4096 and above, with the diagonal entries
+  kept in FP32; the solution is refined with FP64 GMRES (LU) or preconditioned
+  CG (Cholesky).
+  \item \textbf{Ozaki-II updates with fewer moduli.} If the input range is too
+  wide for 16-bit storage, the 16-bit factorization breaks down, or refinement
+  stalls, panels run in FP64 (or guarded FP32 with FP64 fallback at low $s$)
+  and trailing updates use Ozaki-II with $s = 10$ by default, again with FP64
+  refinement.
+  \item \textbf{Full precision.} As a last resort, trailing updates use
+  Ozaki-II with $s = 16$ (real) or 18 (complex). The solver returns the
+  backward error it reaches and, as LAPACK does, reports singular or
+  non-positive-definite matrices through its return code.
+\end{enumerate}
+
+% =============================================================================
+\FloatBarrier
+\section{Evaluation}
+\label{sec:eval}
+
+\subsection{Setup}
+\label{sec:setup}
+
+\ptag{4.1}All measurements use the M5 Pro described above, running
+macOS~27.3 and Apple LLVM~21, on AC power with the thermal state at
+nominal and \texttt{caffeinate} preventing sleep.
+Unless noted otherwise, results come from the released version of the library
+with the performance profile (Section~\ref{sec:memory}) and are medians of five
+interleaved randomized rounds after warmup.
+A few secondary results, including those in Section~\ref{sec:limits}, come
+from earlier versions.
+We compare against four CPU references.
+Apple's Accelerate library is the BLAS and LAPACK implementation that ships
+with macOS.
+OpenBLAS~0.3.34~\cite{xianyi2012openblas} runs with 18 threads and is forced to
+its NEON kernels (\texttt{OPENBLAS\_CORETYPE=VORTEX}), so that all 18 cores run
+NEON; with its default target for this chip, DGEMM did not scale beyond one
+cluster in our tests.
+Our own SME+NEON kernels, which use Goto-style packing~\cite{goto2008anatomy},
+reach 1.46 and 1.29~TFLOPS in DGEMM at orders 4096 and 8192.
+The CPU's modeled FP64 ceiling of 1.68~TFLOPS is an upper bound:
+register-resident microbenchmarks come within 3.4\% of it only in short
+windows~\cite{zhang2026sme}, and DGEMM stays well below it.
+Product inputs are uniform on $[-1, 1)$.
+Solver test matrices are well conditioned.
+LU matrices have entries uniform on $[-1, 1)$ (in both parts for complex
+systems) and a diagonal shift of magnitude about $\sqrt{N}$; Cholesky matrices
+are strictly diagonally dominant, with diagonal entries near $N + 2.5$.
+Extrapolated from orders up to 2048, their 2-norm condition numbers at order
+16k are about 7 for real LU, 13 to 15 for complex LU, and close to 1 for
+Cholesky.
+Rates are effective TFLOPS: the standard operation count ($2N^3$ for real
+and $8N^3$ for complex products; $\tfrac{2}{3}N^3$, $\tfrac{1}{3}N^3$,
+$\tfrac{8}{3}N^3$, and $\tfrac{4}{3}N^3$ for real LU, real Cholesky, complex
+LU, and complex Cholesky) divided by the elapsed time, including encoding,
+reconstruction, refinement, and residual checks.
+Product accuracy is measured against exact rational arithmetic.
+
+\subsection{Accuracy}
+\label{sec:eval_accuracy}
+
+\ptag{4.2}Figure~\ref{fig:accuracy}a shows, for real products of order 4096,
+the largest scaled entrywise error
+$\lvert\widehat{C}_{ij} - (AB)_{ij}\rvert / (\lvert A\rvert\lvert B\rvert)_{ij}$
+over 64 sampled entries as $s$ grows.
+We evaluate uniform entries on $[-1, 1)$ together with the standard Ozaki-II
+exponent-spread family $(u - \tfrac{1}{2})\exp(\phi z)$, where $u$ is uniform
+on $(0, 1]$ and $z$ is standard normal~\cite{ozaki2026ozaki2,uchino2025sc};
+larger $\phi$ widens the dynamic range within each row and column.
+An entry is correctly rounded when it equals the exact value rounded to the
+nearest FP64 number, the best any FP64 result can achieve; its distance from
+that value, counted in adjacent FP64 numbers, is its error in units in the last
+place (ulps).
+As a reference, a native FP64 DGEMM on the CPU, whose sums round at every
+step, reaches errors of $1.3\times 10^{-16}$ to $3.8\times 10^{-15}$ on the
+same entries and correctly rounds at most 7 of the 64.
+At the default $s = 16$, our products are 40--56$\times$ more accurate than
+this for uniform inputs and for $\phi \le 2$: every sampled uniform entry is
+correctly rounded, and the others are within 7 ulps.
+The $s = 14$ throughput setting already matches native DGEMM on uniform
+inputs.
+Only the widest spread, $\phi = 4$, needs more moduli, because its small
+entries are lost when truncated to a shared per-row or per-column scale: it
+outperforms native DGEMM from $s = 18$ and is correctly rounded at $s = 20$
+(Section~\ref{sec:limits}).
+A separate exact audit of 64 entries with uniform inputs supports the default
+of $s = 16$: all entries are correctly rounded for $\alpha = 0.1$,
+$\beta = 0$, and for $\alpha = -1$, $\beta = 1$, 47 are and the rest differ by
+one ulp, because $\alpha AB$ is rounded before $\beta C_0$
+is added, as in a native DGEMM.
+
+\input{figures/fig5_accuracy_spectrum}
+
+\subsection{Product Throughput}
+\label{sec:eval_products}
+
+\ptag{4.3}At order 8192, the products reach 94--95\% of the INT8 bound
+(Table~\ref{tab:products}); at order 4096 they reach 88\%.
+The gap to the bound---5--6\% at order 8192 and 12\% at order 4096---roughly
+doubles when the order halves, consistent with peripheral work growing as the
+square of the order while the modular products grow as its cube.
+In smaller products, its share grows further, and fixed submission latency adds
+to it (Section~\ref{sec:products}).
+The products run 2.3--3.2$\times$ faster than our SME+NEON DGEMM, the fastest
+CPU implementation we measured.
+Complex 2M products reach 6.20~TFLOPS at $s = 18$, 92\% of their bound
+(Section~\ref{sec:products}); at $s = 16$ they run twice as fast as the 4M path.
+In a separate measurement with the default balanced profile, which splits a
+product of order 8192 into outer blocks of order 4096, the rate at $s = 16$ dropped by 8\%
+and the workspace by a factor of four.
+
+\begin{table}[!htbp]
+\centering
+\small
+\caption{Real DGEMM on the M5 Pro: effective rate, fraction of the INT8 bound,
+$(60.38/s)$~TFLOPS, and speedup over the CPU references at the same order.
+At orders 4096 and 8192, Accelerate reaches 0.55 and 0.52~TFLOPS, 18-thread
+OpenBLAS 0.87 and 0.82, and our SME+NEON DGEMM 1.46 and 1.29; the last column
+compares against the CPU's modeled FP64 ceiling (1.68~TFLOPS).}
+\label{tab:products}
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+& & & & \multicolumn{4}{c}{Speedup over} \\
+\cmidrule(l){5-8}
+Order & $s$ & TFLOPS & \% of bound & Accelerate & OpenBLAS & SME+NEON & CPU ceiling \\
+\midrule
+4096 & 14 & 3.78 & 88 & $6.9\times$ & $4.3\times$ & $2.6\times$ & $2.3\times$ \\
+4096 & 16 & 3.33 & 88 & $6.1\times$ & $3.8\times$ & $2.3\times$ & $2.0\times$ \\
+\addlinespace[3pt]
+8192 & 14 & 4.06 & 94 & $7.8\times$ & $4.9\times$ & $3.2\times$ & $2.4\times$ \\
+8192 & 16 & 3.57 & 95 & $6.9\times$ & $4.3\times$ & $2.8\times$ & $2.1\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\ptag{4.4}Figure~\ref{fig:accuracy}b shows how the margin shrinks with $s$.
+Each added modulus lowers the bound, and the measured rate follows it, staying
+at 92--95\% of the bound from $s = 14$ to 24.
+At $s = 20$, which inputs with wide exponent ranges need, products reach
+2.80~TFLOPS, only $1.7\times$ the CPU's FP64 ceiling.
+
+\FloatBarrier
+\subsection{Subcubic Multiplication}
+\label{sec:eval_fastmm}
+
+\ptag{4.5}The subcubic schemes add 5\% at order 8192 and 13--19\% at orders
+12k to 16k (Table~\ref{tab:fastmm}), including order 14k, which is not a power
+of two.
+Winograd's gain at order 16k slightly exceeds its arithmetic limit of
+$8/7 \approx 1.14\times$ because Winograd avoids the cost of outer blocking:
+the blocked standard path encodes most blocks of $A$ and $B$ more than once and
+adds its partial products to the output's remainder matrices in memory, and at
+orders 12k and 16k it runs 7--9\% below its order-8192 rate at $s = 16$.
+Smirnov, which the selector picks at order 12k and for the complex products in
+Table~\ref{tab:fastmm}, stays well below its limit of $54/40 = 1.35\times$,
+because its many block sums run on the GPU's vector units and are likely
+limited by memory bandwidth.
+The best real rates in Table~\ref{tab:fastmm} exceed the standard INT8 bound,
+which counts the multiplications that the subcubic schemes skip.
+
+\begin{table}[!htbp]
+\centering
+\small
+\caption{Standard Ozaki-II products and bit-exact subcubic multiplication on
+the M5 Pro, with the workspace each needs. Every configuration runs in its own
+process, separately from Table~\ref{tab:products}, the automatic selector picks
+the subcubic scheme, and every subcubic result is bit-identical to the standard
+one. From order 12k on, the standard path is outer-blocked
+(Section~\ref{sec:products}).}
+\label{tab:fastmm}
+\begin{tabular}{@{}lrlrrrrr@{}}
+\toprule
+& & & \multicolumn{2}{c}{Effective TFLOPS} & & \multicolumn{2}{c}{Workspace (GiB)} \\
+\cmidrule(lr){4-5} \cmidrule(l){7-8}
+Product & $s$ & Subcubic scheme & Standard & Subcubic & Gain & Standard & Subcubic \\
+\midrule
+Real, order 8192    & 16 & Winograd & 3.59 & 3.78 & $1.05\times$ & 3.0 & 4.2 \\
+Real, order 12k     & 14 & Smirnov  & 3.82 & 4.40 & $1.15\times$ & 1.5 & 6.9 \\
+Real, order 12k     & 16 & Smirnov  & 3.35 & 3.87 & $1.15\times$ & 1.7 & 7.8 \\
+Real, order 14k     & 16 & Winograd & 3.38 & 3.82 & $1.13\times$ & 2.3 & 10.2 \\
+Real, order 16k     & 14 & Winograd & 3.81 & 4.43 & $1.16\times$ & 2.6 & 11.8 \\
+Real, order 16k     & 16 & Winograd & 3.27 & 3.82 & $1.17\times$ & 3.0 & 13.3 \\
+\addlinespace[3pt]
+Complex, order 12k  & 18 & Smirnov  & 5.68 & 6.78 & $1.19\times$ & 3.8 & 16.2 \\
+Complex, order 16k  & 18 & Smirnov  & 5.86 & 6.63 & $1.13\times$ & 6.8 & 29.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\ptag{4.5a}These gains cost memory: from order 12k on, the subcubic path needs
+four to five times the workspace of the standard path (Table~\ref{tab:fastmm}).
+Under the default balanced profile, the real product of order 16k still fits,
+and the complex one takes the first memory-saving step of
+Section~\ref{sec:memory}; both still run 5--6\% faster than the standard path.
+Tighter caps cost more speed: in a separate sweep, outer blocks of order 8192
+cut the workspace of the real product of order 16k to 2.3~GiB at 93\% of its
+uncapped rate.
+
+\FloatBarrier
+\subsection{Dense Linear Solvers}
+\label{sec:eval_solvers}
+
+\ptag{4.6}Figure~\ref{fig:solvers}a shows how each step widens the margin.
+On the CPU alone, our solver is 1.3--2.0$\times$ faster than OpenBLAS.
+Moving the trailing updates to the GPU at full precision (Stage~3) adds
+2.9--3.7$\times$ over our SME+NEON solver.
+Stage~1 reaches 9.1--16.2~TFLOPS: 10.7--16.1$\times$ our SME+NEON solver,
+16--27$\times$ OpenBLAS, and 20--32$\times$ Accelerate.
+These rates exceed any FP64 rate of the hardware because most of the arithmetic
+runs in 16-bit precision; the solutions still meet the FP64 backward-error
+target.
+Under the default balanced profile, Stage~1 keeps 90--95\% of these rates and
+releases its GPU buffers after each solve.
+
+\input{figures/fig6_solvers}
+
+\ptag{4.7}On harder inputs, the solver escalates as designed.
+In stress tests at order 2048, uniform exponent shifts of $10^{\pm 150}$ stay
+in Stage~1, because scaling absorbs them.
+Matrices with interleaved wide ranges go directly to Stage~2, because their
+range does not fit 16-bit storage.
+Matrices with a 2-norm condition number of $10^{7}$ escalate to Stage~2, and
+those with $10^{12}$ to Stage~2 or 3.
+All of these solves still meet the backward-error target.
+
+\ptag{4.7a}With multiple right-hand sides, the solver refines them in groups of four,
+which share the reads of the matrix and its 16-bit factors; at order 16k with
+16 right-hand sides, this is 1.2--2.5$\times$ faster than refining one column at
+a time.
+Solves of order 32k with 16 right-hand sides run at effectively
+7.1--9.7~TFLOPS, with only the factorization counted in the operations.
+
+\ptag{4.8}Figure~\ref{fig:solvers}b shows where the hybrid
+solver starts to pay off at full precision ($s = 16$) against our SME+NEON CPU
+solver: real LU breaks even between orders 1024 and 2048, real Cholesky is
+already ahead at order 1024, and at order 16k they gain $2.9\times$ and
+$3.3\times$.
+
+\FloatBarrier
+\subsection{Energy}
+\label{sec:eval_energy}
+
+\ptag{4.9}Figure~\ref{fig:energy} divides the sustained rate of 60-second runs
+of real products of order 8192 by the SoC package power reported by
+\texttt{mactop}~2.1.6.
+We use the package power rather than the whole-machine power, which also
+includes the display and other components that do not depend on the workload.
+At $s = 16$, the GPU delivers 68.8~GFLOP/J: $3.4\times$ Accelerate, $4.4\times$
+our SME+NEON CPU path, and $7.1\times$ 18-thread OpenBLAS.
+
+\input{figures/fig7_energy}
+
+% =============================================================================
+\FloatBarrier
+\section{Limitations and Negative Results}
+\label{sec:limits}
+
+\ptag{5.0}The results of Section~\ref{sec:eval} come from one M5 Pro and mostly
+from well-scaled, well-conditioned inputs.
+Here we describe the inputs and hardware for which the approach helps less or
+not at all, three optimizations that did not work, and the limits of what we
+measured.
+
+\ptag{5.1}\textbf{Inputs with wide exponent ranges.}
+Because each row and column shares one scale factor, entries much smaller than
+their neighbors lose bits; such inputs need $s = 18$--22, which lowers the
+bound, or the solver's later stages.
+The accurate scaling mode of Ozaki-II spends one more INT8 product on a tighter
+bound~\cite{ozaki2026ozaki2}.
+In our implementation, it costs 9--12.5\% on uniform inputs at order 8192;
+across our order-4096 exponent-spread tests it saved at most one modulus and
+none for $\phi = 4$ to 6, where its largest scaled error at a given $s$ was
+sometimes up to $4.5\times$ that of the fast mode.
+Two choices explain this.
+To keep the bound on the INT8 units, it rounds $|A|$ and $|B|$ up to 7-bit
+integers, which overestimates small entries; where the largest entry of a row
+meets the largest entry of a column, the bound then exceeds the
+Cauchy--Schwarz bound and lowers the shift that all rows and columns share.
+It then gives the remaining headroom to the rows first, which leaves the column
+shifts smaller than in the fast mode.
+Kawakami and Takahashi have shown that computing each shift directly from the
+Cauchy--Schwarz bound makes the fast mode invariant to power-of-two scaling of
+the inputs, with accuracy comparable to that of the accurate
+mode~\cite{kawakami2026fast}; our fast mode follows this form, so the remaining
+loss here stems from ranges within a row or column, which one shared scale
+factor cannot capture.
+The library also does not yet choose $s$ from the input or bound the error of
+a product, as Schwarz et al.\ do for the first Ozaki
+scheme~\cite{schwarz2026accuracy}, so the caller chooses $s$ for products;
+the solvers check their own results instead (Section~\ref{sec:solvers}).
+
+\ptag{5.2}\textbf{Earlier GPU generations.}
+On M1--M4 GPUs, which lower INT8 matrix operations onto FP32 arithmetic
+(Section~\ref{sec:platform}), the products are slower than the CPU: on an M2,
+an $s = 14$ product of order 4096 reaches 0.187~TFLOPS, below both the
+0.313~TFLOPS of the M2's CPU in Accelerate and the 0.215~TFLOPS of 8-thread
+OpenBLAS.
+The library therefore keeps FP64 matrix multiplication on the CPU by default on these chips.
+
+\ptag{5.3}\textbf{Three optimizations that did not work on the M5 Pro.}
+First, moving 10\% of a Cholesky trailing update of order 16k to the CPU,
+to run alongside the GPU, made the solve 7\% slower, likely because both
+compete for memory bandwidth and power.
+Second, fusing the modular products and the reconstruction into one shader
+raised register pressure and lowered matrix-unit occupancy, increasing product
+runtime by 20--145\%.
+Third, 8-bit floating point (E4M3) matches the 16-bit rate on the M5 Pro
+(31.2~TFLOPS at order 4096) rather than doubling it, unlike on server GPUs
+such as B200/B300 where FP8 doubles 16-bit throughput and supports FP8
+Ozaki-II~\cite{uchino2026fp8}; with fewer significand bits, Stage~1 then needs
+more
+refinement steps and is 22--34\% slower than with 16-bit updates, so FP8
+remains an option rather than the default.
+
+\ptag{5.4}\textbf{Scope.}
+Our performance results come from one M5 Pro; the M2 serves only as a
+cross-generation check of output bits and of the default dispatch.
+The base M5 and the M5 Max have fewer or more GPU cores and narrower or wider
+memory buses; we expect the INT8 bound to scale roughly with the GPU core count,
+but we have not measured it.
+Our M5 Pro also has 64~GiB of memory; with less memory, the limits of
+Section~\ref{sec:memory} bind at smaller orders, so the subcubic path takes its
+memory-saving steps earlier and large solves may skip Stage~1 and run on the
+CPU.
+Our solver results use well-conditioned test matrices; how often real
+applications trigger the later stages remains to be measured.
+Workspace also grows with $s$, and the subcubic path needs several times the
+memory of the standard path unless it is capped
+(Section~\ref{sec:eval_fastmm}).
+
+% =============================================================================
+\section{Related Work}
+\label{sec:related}
+
+\ptag{6.1}The first Ozaki scheme~\cite{ozaki2012} splits each input into slices
+and needs a number of products quadratic in the slice count; implementations on
+floating-point and integer tensor cores demonstrated its
+performance~\cite{mukunoki2020,ootomo2024}, and Schwarz et al.\
+choose the number of slices from the exponent spans of the inputs and fall back
+to native FP64 when too many are needed~\cite{schwarz2026accuracy}.
+Ozaki-II~\cite{ozaki2026ozaki2} replaces slicing with modular arithmetic and
+linear cost.
+It has been studied for throughput and power on INT8 engines~\cite{uchino2025sc}
+and extended to complex products~\cite{uchino2026zgemm,caday2026twom} and FP8
+matrix units~\cite{uchino2026fp8}; Bayraktar et al.\ add the cost of scaling
+and reducing each input operand, part of what we call peripheral work, to a
+performance model of the scheme~\cite{bayraktar2026fourth}.
+It is available in GEMMul8 for NVIDIA and AMD GPUs~\cite{gemmul8}, in cuBLAS
+for NVIDIA GPUs~\cite{cublasemu}, on Intel Arc GPUs~\cite{arc2026}, on CPUs
+with integer matrix extensions~\cite{kouya2026cpu}, and for blocked LU on CPUs
+and GPUs~\cite{kouya2026lu}, and Ozaki-type
+emulation also runs on the FP8 tensor cores of consumer NVIDIA
+GPUs~\cite{mukunoki2025dgemm}.
+Unlike these targets, the Apple GPU has no FP64 arithmetic and shares memory
+with the CPU, so the relevant reference is the FP64 rate of the same chip's
+CPU.
+
+\ptag{6.2}Subcubic matrix multiplication over finite fields is a standard tool of
+exact linear algebra~\cite{dumas2008fflas}.
+We apply it to the modular products of Ozaki-II, where it speeds up FP64
+products without changing their results.
+
+\ptag{6.3}Hybrid CPU--GPU factorization with CPU panels and GPU updates follows
+MAGMA~\cite{tomov2010hybrid,magma2020templates}, and using low-precision
+factorizations as preconditioners for FP64 refinement follows mixed-precision
+iterative refinement and
+HPL-MxP~\cite{carson2018gmres,haidar2018hplmxp,dongarra2026hplmxp}.
+Luszczek et al.\ studied factorizations with emulated FP64
+updates~\cite{luszczek2025hpl}.
+Our solver combines 16-bit, reduced-modulus, and full-modulus updates behind
+one FP64 residual check on unified memory.
+
+\ptag{6.4}Earlier studies evaluated Apple Silicon for scientific computing and
+its matrix units~\cite{kenyon2022apple,hubner2025apple,remke2024sme,zhang2026sme}.
+On Apple GPUs, Eshkol implements Ozaki-II with FP32 matrix
+products~\cite{eshkol}, metal-float64 emulates IEEE FP64 arithmetic element by
+element with 32-bit integer operations~\cite{metalfloat64}, and Zakharko
+benchmarked the A19 Neural Accelerators and extrapolated their throughput to
+the M5 family~\cite{tzakharko}.
+Swirydowicz et al.\ argue that Ozaki emulation pays off only for workloads
+dominated by large, dense, GEMM-shaped computation, and that a faster
+standalone GEMM does not by itself speed up an
+application~\cite{swirydowicz2026limits}; this is why we evaluate full solves
+and energy alongside products.
+
+% =============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+\ptag{7.1}Apple Silicon runs bandwidth-bound scientific kernels well, but dense
+FP64 linear algebra is limited by arithmetic, and on these chips only the CPU
+provides FP64 arithmetic: its modeled ceiling is 1.68~TFLOPS, and Apple's
+Accelerate library sustains 0.52~TFLOPS in DGEMM.
+The Neural Accelerators of the M5 generation offer a way past this limit.
+Their INT8 rate exceeds operand-width-proportional scaling, and Ozaki-II turns
+it into FP64 matrix multiplication at a cost linear in the number of moduli.
+With the peripheral work kept on the GPU, our real and complex products on
+order-8192 matrices come close to the hardware INT8 bound.
+Real DGEMM reaches 3.57~TFLOPS at $s = 16$: 95\% of the bound, $6.9\times$
+Accelerate, and $2.1\times$ the CPU's FP64 ceiling.
+Complex ZGEMM, which the 2M algorithm computes with two INT8 products per
+modulus, reaches 6.20~TFLOPS at $s = 18$, 92\% of its bound.
+Because arithmetic modulo each modulus is exact, subcubic algorithms also apply
+to the modular products and raise throughput by up to 19\% at large orders
+without changing any output bit, at the cost of more memory.
+
+\ptag{7.2}The gain is largest for linear systems, where most of the arithmetic
+need not be FP64 at all.
+Our solver factors with 16-bit trailing updates on the accelerators and
+refines the solution in FP64, escalating to Ozaki-II updates when the input
+range or the residual check requires it and returning the attained error in the
+final stage.
+On well-conditioned systems of order 16k with one right-hand side, it runs at
+effectively 9.1--16.2~TFLOPS: $20$--$32\times$ Accelerate and
+$10.7$--$16.1\times$ our SME+NEON CPU solver, the fastest of the three CPU
+solvers we measured.
+Even when full precision is forced for the whole solve, it remains
+$2.9$--$3.7\times$ faster than the SME+NEON solver.
+The GPU is also the more efficient place for this work: for real products of
+order 8192, it delivers 3.4--7.1$\times$ the energy efficiency of the CPU
+references, measured at the SoC package.
+
+\ptag{7.3}How large these margins are depends on the baseline.
+Against Accelerate, the library that macOS provides, they are large.
+Against the CPU's FP64 ceiling, the margin of the products shrinks to about
+$2\times$: ample, but narrow enough that peripheral work, submission latency,
+and, in the solvers, CPU panels could consume it.
+The library therefore keeps the first on the GPU, amortizes the second over
+small and repeated calls, and overlaps the third with the GPU's trailing
+updates.
+Some limits remain: inputs with wide exponent ranges need more moduli or the
+solver's later stages; on M1--M4 GPUs, which lack integer matrix units, the
+products are slower than the CPU; and, as Swirydowicz et al.\
+observe~\cite{swirydowicz2026limits}, how much a complete application gains is
+likely to depend on how much of its time large dense products take.
+
+\ptag{7.4}Several questions remain open: how the bound scales to the base M5
+and the M5 Max, how often real applications trigger the solver's later stages,
+and how much complete applications gain end to end.
+More broadly, both of our techniques draw their speed from the low-precision
+rates of the Neural Accelerators, which exceed operand-width-proportional
+scaling: Ozaki-II turns the INT8 rate into FP64 products through exact integer
+arithmetic, and the solver spends the 16-bit rate on factorizations that an
+FP64 residual check accepts or rejects.
+The approach thus follows the direction in which hardware is moving: chip
+makers keep adding low-precision matrix throughput for machine learning, while
+FP64 throughput grows far more slowly or, as on Apple GPUs, is absent.
+As long as this trend continues, obtaining FP64 results from low-precision
+matrix units should become more worthwhile, on later Apple GPUs and beyond.
+
+\paragraph{Availability.}
+\texttt{Metal-Ozaki-FP64} is available under the Apache-2.0 license, together with the
+benchmark drivers and the measurement logs, at
+\url{https://github.com/Heavy-YYMonster/Metal-Ozaki-FP64}; the logs, in the
+repository's \texttt{results/} directory, record the benchmark protocol and
+provenance of every result.
+
+\paragraph{Acknowledgments.}
+The author designed the study, ran all measurements on their own hardware,
+verified all code, data, and text, and takes full responsibility for the
+results.
+AI assistance: Gemini~4~Neon aided kernel/benchmark implementation, figure
+generation, and drafting (Secs.~\ref{sec:background}--\ref{sec:limits});
+GPT-6.2~Sol cross-checked code and results
+(Secs.~\ref{sec:background}--\ref{sec:limits}); and Claude~Opus~5.5 assisted with
+manuscript review and editing.
+The author gratefully acknowledges the support of the Google Antigravity
+Research Access Program.
+
+\begingroup
+\small
+\setlength{\bibsep}{1.5pt plus 0.5pt}
+\interlinepenalty=10000
+\bibliographystyle{unsrtnat}
+\bibliography{refs}
+\endgroup
+
+\end{document}

@@ -1,0 +1,206 @@
+% Figure 4: 3-Panel 1:1 Blocked Matrix, Hybrid Lookahead Schedule & Three-Stage Precision Escalation
+\begin{figure}[!t]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[
+    x=1mm, y=1mm,
+    font=\sffamily,
+    arr/.style={-{Stealth[length=2.0mm,width=1.4mm]}, line width=0.95pt},
+    sarr/.style={-{Stealth[length=1.7mm,width=1.2mm]}, line width=0.8pt},
+]
+  % Outer clean card (165.0 mm x 79.0 mm -> 1:1 physical scale at \linewidth = 165.1 mm)
+  \fill[white, rounded corners=3pt] (0,0) rectangle (165.0,79.0);
+  \draw[rulecol, rounded corners=3pt, line width=0.65pt] (0,0) rectangle (165.0,79.0);
+
+  % Top-row divider between (a) Blocked Matrix and (b) Lookahead Pipeline
+  \draw[gridcol, line width=0.55pt] (43.4,41.0) -- (43.4,77.2);
+
+  % ================= PANEL (a) TOP-LEFT: BLOCKED MATRIX (x = 2.6 .. 41.6, y = 41.0 .. 77.2) =================
+  \node[anchor=west, font=\sffamily\fontsize{7.8}{8.8}\selectfont\bfseries, text=navy] at (2.6,75.8)
+    {(a) Blocked Matrix (LU)};
+
+  % 29.0 x 29.0 mm square matrix A at x = 9.6 .. 38.6, y = 41.0 .. 70.0
+  % Partitions: Done = 6.4 mm (9.6..16.0), Panel j = 5.2 mm (16.0..21.2),
+  %             Panel j+1 = 5.2 mm (21.2..26.4), Trailing = 12.2 mm (26.4..38.6)
+  % Factored Done block (top-left) + factored L (bottom-left) + factored U (top-right)
+  \fill[tint!75!slate!12] (9.6,63.6) rectangle (16.0,70.0);
+  \fill[tint!85!slate!8] (9.6,41.0) rectangle (16.0,63.6);
+  \fill[tint!85!slate!8] (16.0,63.6) rectangle (38.6,70.0);
+  \draw[slate!45, line width=0.5pt] (16.0,41.0) -- (16.0,70.0) (9.6,63.6) -- (38.6,63.6);
+  \node[font=\sffamily\fontsize{6.4}{7.0}\selectfont, text=slate] at (12.8,66.8) {Done};
+  \node[font=\sffamily\fontsize{6.3}{6.9}\selectfont, text=muted] at (27.3,66.8) {factored \textit{U}};
+  \node[font=\sffamily\fontsize{6.3}{6.9}\selectfont, text=muted, rotate=90] at (12.8,52.3) {factored \textit{L}};
+
+  % Active Panel j (CPU, teal — matches Panel b teal blocks)
+  \fill[tealtint] (16.0,41.0) rectangle (21.2,63.6);
+  \draw[teal!85, line width=0.75pt] (16.0,41.0) rectangle (21.2,63.6);
+  \node[font=\sffamily\fontsize{6.6}{7.3}\selectfont\bfseries, text=teal, rotate=90] at (18.6,52.3)
+    {Panel \textit{j} (CPU)};
+
+  % Upper-strip U_j (TRSM / W*A block above j+1 and Trailing, y = 58.4 .. 63.6)
+  \fill[bluetint!45] (21.2,58.4) rectangle (38.6,63.6);
+  \draw[cerulean!55, line width=0.5pt] (21.2,58.4) rectangle (38.6,63.6);
+  \node[font=\sffamily\fontsize{5.9}{6.5}\selectfont, text=ceruleandk] at (29.9,61.0) {\textit{U}\textsubscript{\textit{j}} (TRSM\,/\,\textit{W}$\cdot$\textit{A})};
+
+  % Next Panel j+1 priority strip (light cerulean — matches Panel b "Update j+1")
+  \fill[bluetint] (21.2,41.0) rectangle (26.4,58.4);
+  \draw[cerulean!90, line width=0.75pt] (21.2,41.0) rectangle (26.4,58.4);
+  \node[font=\sffamily\fontsize{6.5}{7.2}\selectfont\bfseries, text=ceruleandk, rotate=90] at (23.8,49.7)
+    {Panel \textit{j}+1};
+
+  % Trailing submatrix (cerulean!20 — matches Panel b "Update trailing submatrix")
+  \fill[cerulean!20] (26.4,41.0) rectangle (38.6,58.4);
+  \draw[cerulean, line width=0.8pt] (26.4,41.0) rectangle (38.6,58.4);
+  \node[font=\sffamily\fontsize{6.8}{8.0}\selectfont\bfseries, text=navy, align=center] at (32.5,49.7)
+    {Trailing\\(GPU)};
+
+  % Outer matrix border
+  \draw[slate!85, line width=0.7pt] (9.6,41.0) rectangle (38.6,70.0);
+
+  % Dimension annotations: n_b bracket above Panel j, m bracket on left
+  \draw[teal!85, line width=0.6pt] (16.0,70.5) -- (16.0,71.3) -- (21.2,71.3) -- (21.2,70.5);
+  \node[font=\sffamily\fontsize{6.6}{7.2}\selectfont\bfseries, text=teal] at (18.6,72.6) {\textit{n}\textsubscript{\textit{b}}};
+  \draw[slate!80, line width=0.6pt] (8.9,41.0) -- (7.9,41.0) -- (7.9,63.6) -- (8.9,63.6);
+  \node[font=\sffamily\fontsize{6.8}{7.4}\selectfont\bfseries, text=slate] at (5.6,52.3) {\textit{m}};
+
+  % ================= PANEL (b) TOP-RIGHT: OVERLAPPED LOOKAHEAD (x = 45.6 .. 162.4, y = 41.0 .. 77.2) =================
+  \node[anchor=west, font=\sffamily\fontsize{7.8}{8.8}\selectfont\bfseries, text=navy] at (45.6,75.8)
+    {(b) Overlapped Lookahead Pipeline (LU)};
+
+  % Highlighted Concurrent Overlap Band (x = 99.5 .. 141.3, y = 50.6 .. 71.2)
+  \fill[tealtint!55, rounded corners=2pt] (99.5,50.6) rectangle (141.3,71.2);
+  \draw[teal!55, densely dashed, line width=0.6pt] (99.5,50.6) -- (99.5,71.2);
+  \draw[teal!55, densely dashed, line width=0.6pt] (141.3,50.6) -- (141.3,71.2);
+  \node[font=\sffamily\fontsize{6.9}{7.6}\selectfont\bfseries, text=teal] at (120.4,69.3)
+    {Concurrent CPU--GPU Overlap};
+
+  % Left Row Labels
+  \node[anchor=west, font=\sffamily\fontsize{7.0}{7.8}\selectfont\bfseries, text=teal] at (45.6,63.6) {CPU};
+  \node[anchor=west, font=\sffamily\fontsize{7.0}{7.8}\selectfont\bfseries, text=ceruleandk] at (45.6,54.8) {GPU};
+
+  % 1. CPU Task 1: Factor j (strictly precedes Update j+1!)
+  \fill[tealtint, rounded corners=1.8pt] (61.5,60.2) rectangle (78.5,67.0);
+  \draw[teal!85, rounded corners=1.8pt, line width=0.75pt] (61.5,60.2) rectangle (78.5,67.0);
+  \node[font=\sffamily\fontsize{6.8}{7.8}\selectfont\bfseries, text=teal, align=center] at (70.0,63.6)
+    {Factor \textit{j}\\(SME+NEON)};
+
+  % 2. GPU Task 1: Update j+1 (priority strip; strictly after x = 78.5)
+  \fill[bluetint, rounded corners=1.8pt] (80.5,51.4) rectangle (97.5,58.2);
+  \draw[cerulean!90, rounded corners=1.8pt, line width=0.75pt] (80.5,51.4) rectangle (97.5,58.2);
+  \node[font=\sffamily\fontsize{6.8}{7.8}\selectfont\bfseries, text=ceruleandk, align=center] at (89.0,54.8)
+    {Update \textit{j}+1\\(priority)};
+
+  % 3a. CPU Task 2: Factor j+1 (overlapped!)
+  \fill[tealtint, rounded corners=1.8pt] (99.5,60.2) rectangle (128.5,67.0);
+  \draw[teal!85, rounded corners=1.8pt, line width=0.8pt] (99.5,60.2) rectangle (128.5,67.0);
+  \node[font=\sffamily\fontsize{6.9}{7.9}\selectfont\bfseries, text=teal, align=center] at (114.0,63.6)
+    {Factor \textit{j}+1\\(SME+NEON)};
+
+  % 3b. GPU Task 2: Update trailing submatrix (overlapped!)
+  \fill[cerulean!20, rounded corners=1.8pt] (99.5,51.4) rectangle (141.3,58.2);
+  \draw[cerulean, rounded corners=1.8pt, line width=0.85pt] (99.5,51.4) rectangle (141.3,58.2);
+  \node[font=\sffamily\fontsize{6.9}{7.9}\selectfont\bfseries, text=navy, align=center] at (120.4,54.8)
+    {Update trailing submatrix\\(16-bit or Ozaki-II)};
+
+  % 4. Horizontal Readable Sync & Swap Block (spans both rows)
+  \fill[ambertint, rounded corners=1.8pt] (143.1,51.4) rectangle (162.4,67.0);
+  \draw[amber!90, rounded corners=1.8pt, line width=0.8pt] (143.1,51.4) rectangle (162.4,67.0);
+  \node[font=\sffamily\fontsize{6.8}{8.0}\selectfont\bfseries, text=amberdk, align=center] at (152.75,59.2)
+    {Sync \& Swap\\wait GPU\\row swaps};
+
+  % Strict Causal Dependency Arrows
+  \draw[sarr, slate] (76.5,60.2) |- (80.5,54.8);
+  \draw[sarr, ceruleandk] (95.5,58.2) |- (99.5,63.6);
+  \draw[sarr, ceruleandk] (97.5,54.8) -- (99.5,54.8);
+  \draw[sarr, amberdk] (141.3,54.8) -- (143.1,54.8);
+
+  % Wall-clock time arrow + concise 1-line Cholesky note
+  \draw[arr, slate] (61.5,48.3) -- (141.0,48.3);
+  \node[anchor=west, font=\sffamily\fontsize{6.8}{7.5}\selectfont, text=slate] at (142.2,48.3) {Wall-clock time};
+
+  \fill[tint, rounded corners=1.8pt] (45.6,41.2) rectangle (162.4,45.8);
+  \draw[gridcol, rounded corners=1.8pt, line width=0.5pt] (45.6,41.2) rectangle (162.4,45.8);
+  \node[anchor=west, font=\sffamily\fontsize{6.8}{7.5}\selectfont, text=ink] at (47.4,43.5)
+    {\textbf{Cholesky:} GPU updates lower triangle only; strict upper triangle unchanged.};
+
+  % ================= HORIZONTAL BAND SEPARATOR =================
+  \draw[gridcol, line width=0.6pt] (2.6,39.2) -- (162.4,39.2);
+
+  % ================= PANEL (c) BOTTOM: THREE-STAGE PRECISION ESCALATION & VERIFICATION (y = 2.2 .. 37.8) =================
+  \node[anchor=west, font=\sffamily\fontsize{7.8}{8.8}\selectfont\bfseries, text=navy] at (2.6,36.4)
+    {(c) Three-Stage Precision Escalation \& FP64 Verification};
+  \node[anchor=east, font=\sffamily\fontsize{6.9}{7.8}\selectfont, text=slate] at (162.4,36.4)
+    {Auto-escalation on range check or backward error $\eta$};
+
+  % Top Pre-Check Bar (y = 29.4 .. 34.0)
+  \fill[tint, rounded corners=2pt] (2.6,29.4) rectangle (162.4,34.0);
+  \draw[slate!65, rounded corners=2pt, line width=0.6pt] (2.6,29.4) rectangle (162.4,34.0);
+  \node[font=\sffamily\fontsize{7.0}{7.8}\selectfont, text=ink] at (82.5,31.7)
+    {\textbf{Input-Range Pre-Check:} pre-scale uniform exponent shifts; bypass Stage 1 if range is unsafe};
+
+  % Stage 1 Card (x = 2.6 .. 49.6, width 47.0 mm, center 26.1)
+  \fill[bluetint!80, rounded corners=2pt] (2.6,14.2) rectangle (49.6,26.2);
+  \draw[cerulean, rounded corners=2pt, line width=0.8pt] (2.6,14.2) rectangle (49.6,26.2);
+  \node[font=\sffamily\fontsize{7.4}{8.2}\selectfont\bfseries, text=ceruleandk] at (26.1,23.8)
+    {Stage 1 \textperiodcentered\ 16-Bit Trailing};
+  \node[font=\sffamily\fontsize{6.9}{8.2}\selectfont, text=ink, align=center] at (26.1,17.9)
+    {FP32 panels + FP16/BF16 trailing\\+ FP64 refinement};
+
+  % Stage 2 Card (x = 58.6 .. 105.6, width 47.0 mm, center 82.1)
+  \fill[tealtint!80, rounded corners=2pt] (58.6,14.2) rectangle (105.6,26.2);
+  \draw[teal, rounded corners=2pt, line width=0.8pt] (58.6,14.2) rectangle (105.6,26.2);
+  \node[font=\sffamily\fontsize{7.4}{8.2}\selectfont\bfseries, text=teal] at (82.1,23.8)
+    {Stage 2 \textperiodcentered\ Low-\textit{s} Ozaki-II};
+  \node[font=\sffamily\fontsize{6.9}{8.2}\selectfont, text=ink, align=center] at (82.1,17.9)
+    {FP64/FP32 panels + Ozaki-II trailing\\\textit{s} = 10 + FP64 refinement};
+
+  % Stage 3 Card (x = 114.6 .. 162.4, width 47.8 mm, center 138.5)
+  \fill[ambertint!85, rounded corners=2pt] (114.6,14.2) rectangle (162.4,26.2);
+  \draw[amber!90, rounded corners=2pt, line width=0.8pt] (114.6,14.2) rectangle (162.4,26.2);
+  \node[font=\sffamily\fontsize{7.4}{8.2}\selectfont\bfseries, text=amberdk] at (138.5,23.8)
+    {Stage 3 \textperiodcentered\ Full Precision};
+  \node[font=\sffamily\fontsize{6.9}{8.2}\selectfont, text=ink, align=center] at (138.5,17.9)
+    {FP64 panels + Ozaki-II trailing\\\textit{s} = 16 (real) / \textit{s} = 18 (complex)};
+
+  % Routing arrows: Pre-Check -> Stage 1 (solid) & Stage 2 (dashed bypass)
+  \draw[arr, slate] (26.1,29.4) -- (26.1,26.2);
+  \draw[arr, slate, densely dashed] (82.1,29.4) -- (82.1,26.2);
+  \node[anchor=west, font=\sffamily\fontsize{6.3}{7.0}\selectfont, text=slate] at (83.6,27.8) {bypass};
+
+  % Escalation arrows between Stage 1 -> Stage 2 -> Stage 3
+  \draw[arr, crimson] (49.6,20.2) -- (58.6,20.2);
+  \node[font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=crimson] at (54.1,22.0) {escalate};
+  \draw[arr, crimson] (105.6,20.2) -- (114.6,20.2);
+  \node[font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=crimson] at (110.1,22.0) {escalate};
+
+  % Bottom Full-Width FP64 Verification Gate (y = 2.2 .. 10.6)
+  \fill[navy!8, rounded corners=2pt] (2.6,2.2) rectangle (162.4,10.6);
+  \draw[navy!75, rounded corners=2pt, line width=0.75pt] (2.6,2.2) rectangle (162.4,10.6);
+  \node[font=\sffamily\fontsize{7.3}{8.2}\selectfont\bfseries, text=navy] at (82.5,8.2)
+    {FP64 Residual Verification};
+  \node[font=\sffamily\fontsize{6.9}{7.8}\selectfont, text=ink] at (82.5,4.4)
+    {Evaluate FP64 residual $r = b - A\hat{x}$; Stages 1--2 escalate if $\eta >\,$0.01; Stage 3 returns attained $\eta$};
+
+  % Downward arrows to verification gate
+  \draw[arr, ceruleandk] (26.1,14.2) -- (26.1,10.6);
+  \draw[arr, teal] (82.1,14.2) -- (82.1,10.6);
+  \draw[arr, amberdk] (138.5,14.2) -- (138.5,10.6);
+\end{tikzpicture}
+\end{adjustbox}
+\bicaption{\textbf{The hybrid linear solver.}
+(a--b)~Blocked LU partitioning and lookahead schedule: after the CPU factors
+panel~$j$ of width~$n_b$ (teal), the GPU updates priority strip~$j{+}1$ (light
+blue) first so the CPU can factor panel~$j{+}1$ concurrently with the remaining
+trailing update (blue), followed by synchronization and row swaps. Stages~1--2
+replace the triangular solve with a guarded CPU diagonal inverse and a GPU
+multiply.
+(c)~Three-stage precision escalation: Stages~1 and~2 recover accuracy via
+FP64 iterative refinement (GMRES for LU and preconditioned CG for Cholesky in
+Stage~1 and single-RHS Stage~2) verified against unmodified FP64~$A$,
+escalating automatically if the input-range check or default Stage~1--2
+backward-error target ($\eta \le 0.01$) fails, while Stage~3 returns the
+attained error. On large systems, Stage~1 keeps the trailing matrix in FP16, or
+in BF16 for large real Cholesky factorizations; Stage~2 uses $s = 10$ by
+default.}{\textbf{混合线性求解器。}(a--b)~LU 分块划分与前瞻流水：CPU 分解宽度为 $n_b$ 的 panel~$j$（青绿）后，GPU 优先更新条带 $j{+}1$（浅蓝），使 CPU 可在 GPU 更新其余 trailing 子矩阵（蓝色）的同时并发分解 panel~$j{+}1$，随后同步并执行行交换。Stage~1 与 2 用带保护的 CPU 对角块求逆加 GPU 乘法替代三角求解。(c)~三阶段精度升级：阶段~1 和阶段~2 通过相对原始未修改 FP64 矩阵 $A$ 的 FP64 迭代精化（阶段~1 及单右端项阶段~2 中 LU 用 GMRES，Cholesky 用预条件 CG）恢复精度；若输入范围预检或阶段~1--2 默认后向误差目标（$\eta \le 0.01$）未通过，则自动升级，阶段~3 则返回实际达到的误差。在大系统上，阶段~1 的 trailing 矩阵用 FP16 存储，较大的实数 Cholesky 分解改用 BF16；阶段~2 默认 $s = 10$。}
+\label{fig:solver_arch}
+\end{figure}

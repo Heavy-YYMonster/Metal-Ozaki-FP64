@@ -1,0 +1,191 @@
+% Figure 3: Visual Metal 4 Ozaki-II Pipeline & Lossless Finite-Ring Subcubic Dataflow
+\begin{figure}[!t]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[
+    x=1mm, y=1mm,
+    font=\sffamily,
+    arr/.style={-{Stealth[length=2.1mm,width=1.45mm]}, line width=1.0pt},
+    sarr/.style={-{Stealth[length=1.6mm,width=1.15mm]}, line width=0.75pt},
+    pill/.style={rounded corners=1.8pt, font=\sffamily\fontsize{7.0}{7.8}\selectfont\bfseries, text=white, inner xsep=3.4pt, inner ysep=1.2pt},
+]
+  % Outer clean frame (165.0 mm x 66.0 mm -> 1:1 physical scale at \linewidth = 165.1 mm)
+  \fill[white, rounded corners=3pt] (0,0) rectangle (165.0,66.0);
+  \draw[rulecol, rounded corners=3pt, line width=0.65pt] (0,0) rectangle (165.0,66.0);
+
+  % ================= PANEL (a): FOUR-STEP METAL 4 PIPELINE (y = 36.2 .. 64.2) =================
+  \node[anchor=west, font=\sffamily\fontsize{8.2}{9.2}\selectfont\bfseries, text=navy] at (2.6,62.4)
+    {(a) Standard product: four-step Metal 4 pipeline};
+  \node[pill, fill=navy, anchor=east] at (162.4,62.4)
+    {$C \leftarrow \alpha\,\mathrm{op}(A)\mathrm{op}(B) + \beta C_0$};
+
+  % --- Step 1: Scale & Check (x = 2.6 .. 35.6, width 33.0 mm) ---
+  \fill[tint, rounded corners=2pt] (2.6,36.2) rectangle (35.6,59.2);
+  \draw[slate!65, rounded corners=2pt, line width=0.6pt] (2.6,36.2) rectangle (35.6,59.2);
+  \node[font=\sffamily\fontsize{7.5}{8.4}\selectfont\bfseries, text=ink] at (19.1,56.5)
+    {1. Scale \& Check};
+  % Visual motif: FP64 matrices A, B
+  \fill[white, rounded corners=1pt] (6.4,44.8) rectangle (16.4,53.2);
+  \draw[slate!80, line width=0.6pt] (6.4,44.8) rectangle (16.4,53.2);
+  \draw[gridcol, line width=0.4pt] (9.73,44.8) -- (9.73,53.2) (13.07,44.8) -- (13.07,53.2)
+                                   (6.4,47.6) -- (16.4,47.6) (6.4,50.4) -- (16.4,50.4);
+  \node[font=\sffamily\fontsize{7.4}{8.0}\selectfont\bfseries, text=navy] at (11.4,49.0) {$A$};
+  \fill[white, rounded corners=1pt] (21.8,44.8) rectangle (31.8,53.2);
+  \draw[slate!80, line width=0.6pt] (21.8,44.8) rectangle (31.8,53.2);
+  \draw[gridcol, line width=0.4pt] (25.13,44.8) -- (25.13,53.2) (28.47,44.8) -- (28.47,53.2)
+                                   (21.8,47.6) -- (31.8,47.6) (21.8,50.4) -- (31.8,50.4);
+  \node[font=\sffamily\fontsize{7.4}{8.0}\selectfont\bfseries, text=navy] at (26.8,49.0) {$B$};
+  % Crisp 2-line caption
+  \node[font=\sffamily\fontsize{6.9}{8.2}\selectfont, text=slate, align=center] at (19.1,40.1)
+    {scale by $2^{p_i}, 2^{q_j}$\\check NaN/Inf};
+
+  % --- Step 2: Remainder Encode (x = 39.8 .. 75.8, width 36.0 mm) ---
+  \fill[bluetint!55, rounded corners=2pt] (39.8,36.2) rectangle (75.8,59.2);
+  \draw[cerulean!75, rounded corners=2pt, line width=0.65pt] (39.8,36.2) rectangle (75.8,59.2);
+  \node[font=\sffamily\fontsize{7.5}{8.4}\selectfont\bfseries, text=ceruleandk] at (57.8,56.5)
+    {2. Remainder Encode};
+  % Visual motif: stacked int8 remainder planes A_t and B_t
+  \foreach \i/\op in {0/25, 1/45, 2/70, 3/100} {
+    \fill[cerulean!\op!white, draw=cerulean!85, line width=0.5pt, rounded corners=0.9pt]
+      (43.2+\i*1.3, 44.6+\i*0.95) rectangle (51.8+\i*1.3, 50.6+\i*0.95);
+    \fill[cerulean!\op!white, draw=cerulean!85, line width=0.5pt, rounded corners=0.9pt]
+      (59.9+\i*1.3, 44.6+\i*0.95) rectangle (68.5+\i*1.3, 50.6+\i*0.95);
+  }
+  \node[font=\sffamily\fontsize{7.0}{7.6}\selectfont\bfseries, text=white] at (51.4,50.45) {$A_t$};
+  \node[font=\sffamily\fontsize{7.0}{7.6}\selectfont\bfseries, text=white] at (68.1,50.45) {$B_t$};
+  % Crisp 2-line caption
+  \node[font=\sffamily\fontsize{6.9}{8.2}\selectfont, text=ink, align=center] at (57.8,40.1)
+    {$s$ \texttt{int8} planes\\($\bmod\,m_t$)};
+
+  % --- Step 3: Batched Metal 4 matmul2d (x = 80.0 .. 123.6, width 43.6 mm) ---
+  \fill[cerulean!15, rounded corners=2pt] (80.0,36.2) rectangle (123.6,59.2);
+  \draw[cerulean, rounded corners=2pt, line width=0.9pt] (80.0,36.2) rectangle (123.6,59.2);
+  \node[font=\sffamily\fontsize{7.5}{8.4}\selectfont\bfseries, text=navy] at (101.8,56.5)
+    {3. Metal 4 \texttt{matmul2d}};
+  % Visual motif: batched A_t x B_t -> Z_t
+  \foreach \i/\op in {0/22, 1/48, 2/88} {
+    \fill[cerulean!\op!white, draw=navy!80, line width=0.5pt, rounded corners=0.9pt]
+      (82.4+\i*1.1, 44.8+\i*1.0) rectangle (89.4+\i*1.1, 50.8+\i*1.0);
+    \fill[cerulean!\op!white, draw=navy!80, line width=0.5pt, rounded corners=0.9pt]
+      (96.6+\i*1.1, 44.8+\i*1.0) rectangle (103.6+\i*1.1, 50.8+\i*1.0);
+    \fill[teal!\op!white, draw=teal!90, line width=0.5pt, rounded corners=0.9pt]
+      (112.0+\i*1.1, 44.8+\i*1.0) rectangle (119.0+\i*1.1, 50.8+\i*1.0);
+  }
+  \node[font=\sffamily\fontsize{6.8}{7.4}\selectfont\bfseries, text=white] at (88.1,49.8) {$A_t$};
+  \node[font=\sffamily\fontsize{7.4}{8.0}\selectfont\bfseries, text=navy] at (94.1,48.8) {$\times$};
+  \node[font=\sffamily\fontsize{6.8}{7.4}\selectfont\bfseries, text=white] at (102.3,49.8) {$B_t$};
+  \draw[sarr, navy] (106.5,48.8) -- (111.5,48.8);
+  \node[font=\sffamily\fontsize{6.8}{7.4}\selectfont\bfseries, text=white] at (117.7,49.8) {$Z_t$};
+  % Crisp 2-line caption
+  \node[font=\sffamily\fontsize{6.9}{8.2}\selectfont, text=ink, align=center] at (101.8,40.1)
+    {one INT8 product per modulus\\reduce $\bmod\,m_t$ in registers};
+
+  % --- Step 4: Integer CRT & FP64 rounding (x = 127.8 .. 162.4, width 34.6 mm) ---
+  \fill[tealtint!70, rounded corners=2pt] (127.8,36.2) rectangle (162.4,59.2);
+  \draw[teal!85, rounded corners=2pt, line width=0.8pt] (127.8,36.2) rectangle (162.4,59.2);
+  \node[font=\sffamily\fontsize{7.5}{8.4}\selectfont\bfseries, text=teal] at (145.1,56.5)
+    {4. Integer CRT \& $\alpha/\beta$};
+  % Visual motif: stacked Z_t planes fanning into FP64 matrix C
+  \foreach \i/\op in {0/25, 1/55, 2/88} {
+    \fill[teal!\op!white, draw=teal!90, line width=0.5pt, rounded corners=0.9pt]
+      (130.4+\i*1.1, 44.8+\i*1.0) rectangle (137.4+\i*1.1, 50.8+\i*1.0);
+  }
+  \node[font=\sffamily\fontsize{6.8}{7.4}\selectfont\bfseries, text=white] at (136.1,49.8) {$Z_t$};
+  \draw[sarr, teal] (140.4,51.0) -- (148.0,49.5);
+  \draw[sarr, teal] (140.4,49.0) -- (148.0,49.0);
+  \draw[sarr, teal] (140.4,47.0) -- (148.0,48.5);
+  \fill[white, rounded corners=1pt] (148.6,44.8) rectangle (159.6,53.2);
+  \draw[teal!90, line width=0.65pt] (148.6,44.8) rectangle (159.6,53.2);
+  \draw[tealtint!90!teal, line width=0.4pt] (152.27,44.8) -- (152.27,53.2) (155.93,44.8) -- (155.93,53.2)
+                                             (148.6,47.6) -- (159.6,47.6) (148.6,50.4) -- (159.6,50.4);
+  \node[font=\sffamily\fontsize{7.4}{8.0}\selectfont\bfseries, text=teal] at (154.1,49.0) {$C$};
+  % Crisp 2-line caption
+  \node[font=\sffamily\fontsize{6.9}{8.2}\selectfont, text=ink, align=center] at (145.1,40.1)
+    {32-bit integer CRT\\one rounding to FP64};
+
+  % Main pipeline arrows (Steps 1->2->3->4)
+  \draw[arr, slate] (35.6,48.8) -- (39.8,48.8);
+  \draw[arr, cerulean] (75.8,48.8) -- (80.0,48.8);
+  \draw[arr, teal] (123.6,48.8) -- (127.8,48.8);
+
+  % ================= BAND SEPARATOR & BYPASS CORRIDOR (y = 24.0 .. 36.2) =================
+  \draw[gridcol, line width=0.6pt] (2.6,33.8) -- (162.4,33.8);
+
+  % Panel (b) heading left of x = 77.9, "(replaces step 3)" centered under Step 3, pill right of x = 125.7
+  \node[anchor=west, font=\sffamily\fontsize{8.2}{9.2}\selectfont\bfseries, text=teal] at (2.6,31.0)
+    {(b) Subcubic multiplication over $\mathbb{Z}/m_t\mathbb{Z}$};
+  \node[font=\sffamily\fontsize{7.2}{8.0}\selectfont\bfseries, text=teal] at (101.8,31.0)
+    {(replaces step 3)};
+  \node[pill, fill=teal, anchor=east] at (162.4,31.0) {bit-identical output};
+
+  % Dashed teal bypass routes with >= 2.4 mm clearance from both heading/pill and Panel (b) cards
+  \draw[arr, teal!85, densely dashed, line width=0.9pt]
+    (77.9,48.8) -- (77.9,26.6) -- (24.6,26.6) -- (24.6,24.0);
+  \draw[arr, teal!85, densely dashed, line width=0.9pt]
+    (141.9,24.0) -- (141.9,26.6) -- (125.7,26.6) -- (125.7,48.8);
+
+  % ================= PANEL (b): SUBCUBIC CARDS (y = 2.4 .. 24.0, height 21.6 mm) =================
+  % --- Block 1: Combine Blocks (x = 2.6 .. 46.6, width 44.0 mm) ---
+  \fill[tint, rounded corners=2pt] (2.6,2.4) rectangle (46.6,24.0);
+  \draw[teal!70, rounded corners=2pt, line width=0.65pt] (2.6,2.4) rectangle (46.6,24.0);
+  \node[font=\sffamily\fontsize{7.5}{8.4}\selectfont\bfseries, text=ink] at (24.6,21.2)
+    {Combine Blocks};
+  % Visual motif: 2x2 block-partitioned matrix
+  \fill[bluetint, draw=cerulean!85, line width=0.5pt] (4.8,8.0) rectangle (9.8,12.4);
+  \fill[cerulean!25, draw=cerulean!85, line width=0.5pt] (9.8,8.0) rectangle (14.8,12.4);
+  \fill[cerulean!25, draw=cerulean!85, line width=0.5pt] (4.8,12.4) rectangle (9.8,16.8);
+  \fill[bluetint, draw=cerulean!85, line width=0.5pt] (9.8,12.4) rectangle (14.8,16.8);
+  \node[font=\sffamily\fontsize{6.8}{7.4}\selectfont\bfseries, text=navy] at (9.8,5.1) {$A_t, B_t$};
+  % Crisp 3-line body (matches Blocks 2 & 3 rhythm)
+  \node[anchor=west, font=\sffamily\fontsize{6.9}{8.6}\selectfont, text=slate, align=left] at (16.4,11.4)
+    {linear block sums\\$U_r(A_t),\, V_r(B_t)$\\exact over $\mathbb{Z}/m_t\mathbb{Z}$};
+
+  % --- Block 2: Fewer matmul2d Products (x = 50.6 .. 117.4, width 66.8 mm) ---
+  \fill[bluetint!70, rounded corners=2pt] (50.6,2.4) rectangle (117.4,24.0);
+  \draw[cerulean, rounded corners=2pt, line width=0.85pt] (50.6,2.4) rectangle (117.4,24.0);
+  \node[font=\sffamily\fontsize{7.5}{8.4}\selectfont\bfseries, text=navy] at (84.0,21.2)
+    {Fewer \texttt{matmul2d} Products};
+  % Visual motif: sub-product stack Q_1..Q_R
+  \foreach \i/\op in {0/25, 1/55, 2/88} {
+    \fill[cerulean!\op!white, draw=navy!80, line width=0.5pt, rounded corners=0.9pt]
+      (52.8+\i*1.3, 8.2+\i*1.2) rectangle (59.8+\i*1.3, 14.0+\i*1.2);
+  }
+  \node[font=\sffamily\fontsize{6.9}{7.5}\selectfont\bfseries, text=white] at (58.9,13.5) {$Q_r$};
+  \node[font=\sffamily\fontsize{6.8}{7.4}\selectfont\bfseries, text=navy] at (57.6,5.1) {$r{=}1\text{..}R$};
+  % Crisp 3-line body (7.0 pt, pure sans-serif digits/percentages)
+  \node[anchor=west, font=\sffamily\fontsize{7.0}{8.6}\selectfont, text=ink, align=left] at (64.4,11.4)
+    {$Q_r = U_r V_r \bmod m_t$\\Winograd: 7 of 8 sub-products ($-$12.5\%)\\Smirnov: 40 of 54 sub-products ($-$25.9\%)};
+
+  % --- Block 3: Recombine (x = 121.4 .. 162.4, width 41.0 mm) ---
+  \fill[tealtint!60, rounded corners=2pt] (121.4,2.4) rectangle (162.4,24.0);
+  \draw[teal!80, rounded corners=2pt, line width=0.7pt] (121.4,2.4) rectangle (162.4,24.0);
+  \node[font=\sffamily\fontsize{7.5}{8.4}\selectfont\bfseries, text=teal] at (141.9,21.2)
+    {Recombine};
+  % Visual motif: recombined exact Z_t grid
+  \fill[white, draw=teal!90, line width=0.6pt] (123.6,8.0) rectangle (132.8,16.8);
+  \draw[teal!40, line width=0.4pt] (128.2,8.0) -- (128.2,16.8) (123.6,12.4) -- (132.8,12.4);
+  \node[font=\sffamily\fontsize{7.2}{7.8}\selectfont\bfseries, text=teal] at (128.2,12.4) {$Z_t$};
+  \node[font=\sffamily\fontsize{6.8}{7.4}\selectfont\bfseries, text=teal] at (128.2,5.1) {exact};
+  % Crisp 3-line body
+  \node[anchor=west, font=\sffamily\fontsize{6.9}{8.6}\selectfont, text=ink, align=left] at (134.8,11.4)
+    {Smirnov divides by 8\\(odd $m_t$ only)\\\textbf{same} $Z_t$ as standard};
+
+  % Arrows inside Panel (b)
+  \draw[arr, teal] (46.6,12.2) -- (50.6,12.2);
+  \draw[arr, teal] (117.4,12.2) -- (121.4,12.2);
+\end{tikzpicture}
+\end{adjustbox}
+\bicaption{\textbf{FP64 matrix multiplication on Metal~4.}
+(a)~With the performance profile, the four steps of a standard product up to
+order 8192 run without outer blocking, in one command buffer or a short
+overlapped sequence for large real products.
+(b)~Subcubic multiplication replaces step~3: linear block sums $U_r(A_t), V_r(B_t)$
+are multiplied modulo $m_t$ and recombined. Because arithmetic modulo $m_t$ is
+exact, Strassen--Winograd (7 of 8 sub-products, for every modulus including
+$m_0{=}256$) and Smirnov (40 of 54 sub-products, for odd $m_t$, where 8 is
+invertible) return the same remainder matrices $Z_t$ with fewer INT8
+products.}{\textbf{Metal~4 上的 FP64 矩阵乘法。}
+(a)~在 performance 配置下，8192 阶及以内标准乘法的四个步骤无需外层分块，在单个 command buffer 中完成，或对大尺寸实数乘法按简短的重叠序列执行。
+(b)~亚立方乘法替换第 3 步：先对子块做线性组合 $U_r(A_t), V_r(B_t)$ 再模 $m_t$ 相乘并重组。由于模 $m_t$ 运算是精确的，Strassen--Winograd（适用于包括 $m_0{=}256$ 在内的所有模数，用 7 次替代 8 次子乘积）与 Smirnov（适用于 8 可逆的奇数 $m_t$，用 40 次替代 54 次子乘积）以更少的 INT8 乘积得到相同的余数矩阵 $Z_t$。}
+\label{fig:pipeline}
+\end{figure}

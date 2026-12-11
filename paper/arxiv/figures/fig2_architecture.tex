@@ -1,0 +1,246 @@
+% Figure 2: Hardware-mapped Apple M5 Pro (Apple10) Silicon & Unified-Memory Architecture Diagram
+\begin{figure}[!t]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[
+    x=1mm, y=1mm,
+    font=\sffamily,
+    arr/.style={-{Stealth[length=2.1mm,width=1.45mm]}, line width=1.05pt},
+    sarr/.style={-{Stealth[length=1.7mm,width=1.2mm]}, line width=0.85pt},
+    biarr/.style={{Stealth[length=1.8mm,width=1.25mm]}-{Stealth[length=1.8mm,width=1.25mm]}, line width=1.0pt},
+    pill/.style={rounded corners=1.8pt, font=\sffamily\fontsize{6.8}{7.6}\selectfont\bfseries, text=white, inner xsep=3.0pt, inner ysep=1.1pt},
+]
+  % Outer clean frame (165.0 mm x 77.2 mm -> 1:1 physical scale at \linewidth = 165.1 mm)
+  \fill[white, rounded corners=3pt] (0,0) rectangle (165.0,77.2);
+  \draw[rulecol, rounded corners=3pt, line width=0.65pt] (0,0) rectangle (165.0,77.2);
+
+  % ================= TIER 1: PUBLIC INTERFACES BAR (y = 69.1 .. 75.7) =================
+  \fill[tint, rounded corners=2.2pt] (2.4,69.1) rectangle (162.6,75.7);
+  \draw[gridcol, rounded corners=2.2pt, line width=0.55pt] (2.4,69.1) rectangle (162.6,75.7);
+  \node[anchor=west, font=\sffamily\fontsize{8.5}{9.4}\selectfont\bfseries, text=navy] at (4.6,72.4)
+    {Public Interfaces};
+
+  % 4 spacious chips spanning x = 37.8 .. 160.4 edge-to-edge
+  \fill[white, rounded corners=1.7pt] (37.8,70.0) rectangle (76.8,74.8);
+  \draw[rulecol, rounded corners=1.7pt, line width=0.55pt] (37.8,70.0) rectangle (76.8,74.8);
+  \node[font=\sffamily\fontsize{8.4}{9.2}\selectfont\bfseries, text=ink] at (57.3,72.4)
+    {C11 (\texttt{libmetal\_ozaki})};
+
+  \fill[white, rounded corners=1.7pt] (79.2,70.0) rectangle (101.4,74.8);
+  \draw[rulecol, rounded corners=1.7pt, line width=0.55pt] (79.2,70.0) rectangle (101.4,74.8);
+  \node[font=\sffamily\fontsize{8.4}{9.2}\selectfont\bfseries, text=ink] at (90.3,72.4)
+    {Python API};
+
+  \fill[white, rounded corners=1.7pt] (103.8,70.0) rectangle (131.8,74.8);
+  \draw[rulecol, rounded corners=1.7pt, line width=0.55pt] (103.8,70.0) rectangle (131.8,74.8);
+  \node[font=\sffamily\fontsize{8.4}{9.2}\selectfont\bfseries, text=ink] at (117.8,72.4)
+    {BLAS Interpose};
+
+  \fill[white, rounded corners=1.7pt] (134.2,70.0) rectangle (160.4,74.8);
+  \draw[rulecol, rounded corners=1.7pt, line width=0.55pt] (134.2,70.0) rectangle (160.4,74.8);
+  \node[font=\sffamily\fontsize{8.4}{9.2}\selectfont\bfseries, text=ink] at (147.3,72.4)
+    {MLX Primitive};
+
+  % ================= DISPATCH FORK CORRIDOR (y = 57.9 .. 69.1) =================
+  \draw[line width=1.05pt, navy] (82.5,69.1) -- (82.5,62.2);
+  \node[rounded corners=2.0pt, fill=navy, text=white,
+        font=\sffamily\fontsize{8.2}{9.0}\selectfont\bfseries, inner xsep=4.6pt, inner ysep=1.7pt]
+    (disp) at (82.5,62.2) {Dispatch};
+
+  % Left dispatch branch -> CPU
+  \draw[arr, slate] (disp.west) -| (16.0,57.9);
+  \node[anchor=south, font=\sffamily\fontsize{7.1}{7.8}\selectfont\bfseries, text=slate] at (43.5,63.2)
+    {small / non-finite GEMM; solver panels};
+
+  % Right dispatch branch -> GPU
+  \draw[arr, ceruleandk] (disp.east) -| (152.0,57.9);
+  \node[anchor=south, font=\sffamily\fontsize{7.1}{7.8}\selectfont\bfseries, text=ceruleandk] at (123.5,63.2)
+    {large GEMM; solver trailing updates (M5+)};
+
+  % ================= TIER 2 LEFT: COMPACT 18-CORE CPU (x = 2.4 .. 69.4, y = 16.1 .. 57.9) =================
+  \fill[tealtint!55, rounded corners=2.4pt] (2.4,16.1) rectangle (69.4,57.9);
+  \draw[teal!80, rounded corners=2.4pt, line width=0.8pt] (2.4,16.1) rectangle (69.4,57.9);
+  \node[anchor=west, font=\sffamily\fontsize{7.8}{8.6}\selectfont\bfseries, text=teal] at (4.4,55.6)
+    {18-Core CPU (6 P + 12 M)};
+  \node[pill, fill=teal, anchor=east] at (67.4,55.6) {Native FP64};
+
+  % --- Row 1: P Cluster (6 P cores, y = 40.6 .. 53.2) ---
+  \fill[white, rounded corners=1.8pt] (4.4,40.6) rectangle (67.4,53.2);
+  \draw[teal!75, rounded corners=1.8pt, line width=0.65pt] (4.4,40.6) rectangle (67.4,53.2);
+  \node[anchor=west, font=\sffamily\fontsize{6.8}{7.5}\selectfont\bfseries, text=ink] at (6.0,51.7)
+    {P Cluster --- 6 P cores};
+
+  % P0..P5 2x3 core grid (P0 solid teal = SME owner; P1..P5 light tealtint = NEON)
+  \fill[teal, rounded corners=1.1pt] (6.0,47.4) rectangle (13.6,50.1);
+  \node[font=\sffamily\fontsize{6.5}{7.1}\selectfont\bfseries, text=white] at (9.8,48.75) {0};
+  \foreach \lbl/\cx in {1/15.0, 2/24.0} {
+    \fill[tealtint, rounded corners=1.1pt] (\cx,47.4) rectangle (\cx+7.6,50.1);
+    \draw[teal!55, rounded corners=1.1pt, line width=0.45pt] (\cx,47.4) rectangle (\cx+7.6,50.1);
+    \node[font=\sffamily\fontsize{6.5}{7.1}\selectfont\bfseries, text=teal] at (\cx+3.8,48.75) {\lbl};
+  }
+  \foreach \lbl/\cx in {3/6.0, 4/15.0, 5/24.0} {
+    \fill[tealtint, rounded corners=1.1pt] (\cx,44.1) rectangle (\cx+7.6,46.8);
+    \draw[teal!55, rounded corners=1.1pt, line width=0.45pt] (\cx,44.1) rectangle (\cx+7.6,46.8);
+    \node[font=\sffamily\fontsize{6.5}{7.1}\selectfont\bfseries, text=teal] at (\cx+3.8,45.45) {\lbl};
+  }
+  \node[font=\sffamily\fontsize{6.5}{7.2}\selectfont\bfseries, text=slate] at (18.8,42.2)
+    {4-wide NEON / core};
+
+  % Claim arrow + shared P-SME box
+  \draw[sarr, teal] (32.0,47.1) -- (37.2,47.1);
+  \fill[tealtint!85, rounded corners=1.6pt] (37.4,41.6) rectangle (65.8,50.2);
+  \draw[teal, rounded corners=1.6pt, line width=0.7pt] (37.4,41.6) rectangle (65.8,50.2);
+  \node[font=\sffamily\fontsize{6.9}{7.8}\selectfont\bfseries, text=teal, align=center] at (51.6,47.5)
+    {1$\times$ P-SME (shared)};
+  \node[font=\sffamily\fontsize{6.6}{7.4}\selectfont\bfseries, text=ink, align=center] at (51.6,44.1)
+    {1.00 FMOPA/cyc};
+
+  % --- Row 2: M0 & M1 Clusters Twin Stacked Card (y = 26.6 .. 39.2, back card offset +1.2,-0.9) ---
+  \fill[teal!10, rounded corners=1.8pt] (5.6,25.7) rectangle (68.6,38.3);
+  \draw[teal!55, rounded corners=1.8pt, line width=0.55pt] (5.6,25.7) rectangle (68.6,38.3);
+
+  \fill[white, rounded corners=1.8pt] (4.4,26.6) rectangle (67.4,39.2);
+  \draw[teal!65, rounded corners=1.8pt, line width=0.6pt] (4.4,26.6) rectangle (67.4,39.2);
+  \node[anchor=west, font=\sffamily\fontsize{6.7}{7.4}\selectfont\bfseries, text=slate] at (6.0,37.7)
+    {Two M Clusters --- 2$\times$6 M cores};
+
+  % M0..M5 2x3 core grid (M0 solid teal = SME owner; M1..M5 light tealtint = NEON)
+  \fill[teal, rounded corners=1.1pt] (6.0,33.4) rectangle (13.6,36.1);
+  \node[font=\sffamily\fontsize{6.5}{7.1}\selectfont\bfseries, text=white] at (9.8,34.75) {0};
+  \foreach \lbl/\cx in {1/15.0, 2/24.0} {
+    \fill[tealtint, rounded corners=1.1pt] (\cx,33.4) rectangle (\cx+7.6,36.1);
+    \draw[teal!55, rounded corners=1.1pt, line width=0.45pt] (\cx,33.4) rectangle (\cx+7.6,36.1);
+    \node[font=\sffamily\fontsize{6.5}{7.1}\selectfont\bfseries, text=teal] at (\cx+3.8,34.75) {\lbl};
+  }
+  \foreach \lbl/\cx in {3/6.0, 4/15.0, 5/24.0} {
+    \fill[tealtint, rounded corners=1.1pt] (\cx,30.1) rectangle (\cx+7.6,32.8);
+    \draw[teal!55, rounded corners=1.1pt, line width=0.45pt] (\cx,30.1) rectangle (\cx+7.6,32.8);
+    \node[font=\sffamily\fontsize{6.5}{7.1}\selectfont\bfseries, text=teal] at (\cx+3.8,31.45) {\lbl};
+  }
+  \node[font=\sffamily\fontsize{6.5}{7.2}\selectfont\bfseries, text=slate] at (18.8,28.2)
+    {3-wide NEON / core};
+
+  % Claim arrow + shared M-SME box
+  \draw[sarr, teal!85] (32.0,33.1) -- (37.2,33.1);
+  \fill[tealtint!70, rounded corners=1.6pt] (37.4,27.6) rectangle (65.8,36.2);
+  \draw[teal!75, rounded corners=1.6pt, line width=0.65pt] (37.4,27.6) rectangle (65.8,36.2);
+  \node[font=\sffamily\fontsize{6.8}{7.6}\selectfont\bfseries, text=teal, align=center] at (51.6,33.5)
+    {1$\times$ M-SME / cluster};
+  \node[font=\sffamily\fontsize{6.6}{7.4}\selectfont\bfseries, text=ink, align=center] at (51.6,30.1)
+    {0.25 FMOPA/cyc};
+
+  % Occupancy legend beneath clusters (y = 23.8)
+  \fill[teal, rounded corners=0.8pt] (4.6,23.0) rectangle (7.2,24.6);
+  \node[anchor=west, font=\sffamily\fontsize{6.4}{7.0}\selectfont, text=ink] at (8.0,23.8)
+    {1 core claims SME (NEON off)};
+  \fill[tealtint, rounded corners=0.8pt] (46.2,23.0) rectangle (48.8,24.6);
+  \draw[teal!55, rounded corners=0.8pt, line width=0.45pt] (46.2,23.0) rectangle (48.8,24.6);
+  \node[anchor=west, font=\sffamily\fontsize{6.4}{7.0}\selectfont, text=slate] at (49.6,23.8)
+    {5 run NEON};
+
+  % CPU role footer (y = 16.1 .. 22.1)
+  \draw[teal!35, line width=0.5pt] (4.4,22.1) -- (67.4,22.1);
+  \node[anchor=west, font=\sffamily\fontsize{6.6}{7.4}\selectfont, text=ink] at (4.4,20.1)
+    {\textbf{GEMM:} small matrices \& non-finite inputs};
+  \node[anchor=west, font=\sffamily\fontsize{6.5}{7.3}\selectfont, text=slate] at (4.4,17.6)
+    {\textbf{Solvers:} factorization panels \& FP64 residuals};
+
+  % ================= TIER 2 RIGHT: DOMINANT 20-CORE GPU (x = 72.2 .. 162.6, y = 16.1 .. 57.9) =================
+  \fill[bluetint!60, rounded corners=2.4pt] (72.2,16.1) rectangle (162.6,57.9);
+  \draw[cerulean!85, rounded corners=2.4pt, line width=0.85pt] (72.2,16.1) rectangle (162.6,57.9);
+  \node[anchor=west, font=\sffamily\fontsize{8.0}{8.8}\selectfont\bfseries, text=ceruleandk] at (74.4,55.6)
+    {20-Core GPU (Metal 4)};
+  \node[pill, fill=cerulean, anchor=east] at (160.4,55.6) {1 Neural Accel.\ / core};
+
+  % --- Top Focal Block: Neural Accelerators (y = 38.0 .. 53.2) ---
+  \fill[cerulean!14, rounded corners=2.0pt] (74.4,38.0) rectangle (160.4,53.2);
+  \draw[cerulean, rounded corners=2.0pt, line width=0.8pt] (74.4,38.0) rectangle (160.4,53.2);
+  \node[anchor=west, font=\sffamily\fontsize{7.8}{8.6}\selectfont\bfseries, text=navy] at (76.4,51.1)
+    {Neural Accelerators (\texttt{matmul2d})};
+
+  % Dominant INT8 rate bar
+  \fill[cerulean, rounded corners=1.3pt] (76.4,44.5) rectangle (131.4,48.9);
+  \node[anchor=west, font=\sffamily\fontsize{7.6}{8.4}\selectfont\bfseries, text=white] at (78.4,46.7)
+    {INT8: 60.4\,TOPS};
+  \node[anchor=west, font=\sffamily\fontsize{7.0}{7.8}\selectfont\bfseries, text=ceruleandk] at (133.2,46.7)
+    {Ozaki-II GEMM};
+
+  % 16-bit rate bar (widened for label legibility)
+  \fill[cerulean!65, rounded corners=1.3pt] (76.4,39.2) rectangle (120.5,43.4);
+  \node[anchor=west, font=\sffamily\fontsize{7.4}{8.2}\selectfont\bfseries, text=white] at (78.4,41.3)
+    {FP16 / BF16: 31.3\,TFLOPS};
+  \node[anchor=west, font=\sffamily\fontsize{7.0}{7.8}\selectfont\bfseries, text=ceruleandk] at (122.3,41.3)
+    {Solver trailing updates};
+
+  % --- In-GPU Dataflow Arrows (y = 33.8 .. 38.0) ---
+  \draw[sarr, ceruleandk] (84.0,33.8) -- (84.0,38.0);
+  \node[anchor=west, font=\sffamily\fontsize{6.6}{7.3}\selectfont\bfseries, text=ceruleandk] at (85.8,35.9)
+    {8-bit \textit{A}\textsubscript{\textit{t}}, \textit{B}\textsubscript{\textit{t}}};
+
+  \draw[sarr, teal] (126.0,38.0) -- (126.0,33.8);
+  \node[anchor=west, font=\sffamily\fontsize{6.6}{7.3}\selectfont\bfseries, text=teal] at (127.8,35.9)
+    {8-bit \textit{Z}\textsubscript{\textit{t}} (mod \textit{m}\textsubscript{\textit{t}})};
+
+  % --- Bottom Block: 32-Bit Integer Shaders (y = 23.2 .. 33.8) ---
+  \fill[white, rounded corners=2.0pt] (74.4,23.2) rectangle (160.4,33.8);
+  \draw[cerulean!65, rounded corners=2.0pt, line width=0.65pt] (74.4,23.2) rectangle (160.4,33.8);
+  \node[anchor=west, font=\sffamily\fontsize{7.3}{8.0}\selectfont\bfseries, text=ink] at (76.4,32.1)
+    {32-Bit Integer Shaders};
+
+  % Left shader card: Encode & NaN/Inf Check
+  \fill[tint, rounded corners=1.4pt] (76.4,24.2) rectangle (116.8,30.6);
+  \draw[cerulean!45, rounded corners=1.4pt, line width=0.5pt] (76.4,24.2) rectangle (116.8,30.6);
+  \node[font=\sffamily\fontsize{6.9}{7.6}\selectfont\bfseries, text=ink] at (96.6,27.4)
+    {Encode \& NaN/Inf Check};
+
+  % Right shader card: CRT & FP64 rounding
+  \fill[tint, rounded corners=1.4pt] (118.6,24.2) rectangle (158.4,30.6);
+  \draw[teal!50, rounded corners=1.4pt, line width=0.5pt] (118.6,24.2) rectangle (158.4,30.6);
+  \node[font=\sffamily\fontsize{6.9}{7.6}\selectfont\bfseries, text=teal] at (138.5,27.4)
+    {CRT \& FP64 Rounding};
+
+  % GPU role footer (y = 16.1 .. 22.1, aligned with CPU)
+  \draw[cerulean!35, line width=0.5pt] (74.4,22.1) -- (160.4,22.1);
+  \node[anchor=west, font=\sffamily\fontsize{6.6}{7.4}\selectfont, text=ink] at (74.4,20.1)
+    {\textbf{GEMM:} Ozaki-II (real \& complex) \textperiodcentered\ bit-exact subcubic};
+  \node[anchor=west, font=\sffamily\fontsize{6.5}{7.3}\selectfont, text=slate] at (74.4,17.6)
+    {\textbf{Solvers:} trailing updates (16-bit or Ozaki-II)};
+
+  % ================= MEMORY BUS CORRIDOR (y = 10.7 .. 16.1) =================
+  % Both bus arrows land cleanly inside Unified Physical Memory (x = 2.4 .. 118.5)
+  \draw[biarr, teal!85] (28.0,10.7) -- (28.0,16.1);
+  \node[anchor=west, font=\sffamily\fontsize{7.4}{8.2}\selectfont\bfseries, text=teal] at (30.2,13.4)
+    {CPU: 255\,GB/s};
+
+  \draw[biarr, ceruleandk] (110.0,10.7) -- (110.0,16.1);
+  \node[anchor=east, font=\sffamily\fontsize{7.4}{8.2}\selectfont\bfseries, text=ceruleandk] at (107.8,13.4)
+    {GPU: 290\,GB/s};
+
+  % ================= TIER 3: UNIFIED MEMORY FABRIC + ISOLATED PRE-M5 NOTE (y = 1.5 .. 10.7) =================
+  \fill[ambertint!65, rounded corners=2.4pt] (2.4,1.5) rectangle (118.5,10.7);
+  \draw[amber!80, rounded corners=2.4pt, line width=0.75pt] (2.4,1.5) rectangle (118.5,10.7);
+  \node[anchor=west, font=\sffamily\fontsize{8.0}{8.8}\selectfont\bfseries, text=amberdk] at (4.8,8.1)
+    {Unified Physical Memory (no copies between CPU and GPU)};
+  \node[anchor=west, font=\sffamily\fontsize{7.2}{8.0}\selectfont, text=ink] at (4.8,4.1)
+    {\textbf{64\,GiB LPDDR5X} \textperiodcentered\ \textbf{24\,MiB shared system-level cache}};
+
+  % Isolated cross-generation contrast callout (dashed border, disconnected from M5 Pro bus)
+  \fill[rosetint!60, rounded corners=2.4pt] (121.3,1.5) rectangle (162.6,10.7);
+  \draw[crimson!70, densely dashed, rounded corners=2.4pt, line width=0.7pt] (121.3,1.5) rectangle (162.6,10.7);
+  \node[anchor=west, font=\sffamily\fontsize{7.4}{8.2}\selectfont\bfseries, text=crimsondk] at (123.1,8.6)
+    {Earlier GPUs (M1--M4)};
+  \node[anchor=west, font=\sffamily\fontsize{6.4}{6.9}\selectfont, text=ink, align=left] at (123.1,4.7)
+    {INT8 runs on FP32 units\\same output bits; CPU by default};
+\end{tikzpicture}
+\end{adjustbox}
+\bicaption{\textbf{How \texttt{Metal-Ozaki-FP64} uses the M5 Pro.}
+The GPU's Neural Accelerators run the INT8 products of Ozaki-II and the 16-bit
+trailing updates of the solvers, with encoding and CRT reconstruction in 32-bit
+integer shaders; the CPU runs factorization panels, residual checks, small
+products, and inputs with non-finite values. Both share unified memory
+(measured DRAM bandwidths shown). In the CPU block, FMOPA/cyc counts SME
+outer-product instructions per cycle and NEON widths count 128-bit FMA
+pipelines per core.}{\textbf{\texttt{Metal-Ozaki-FP64} 如何使用 M5 Pro。}
+GPU 的神经加速器执行 Ozaki-II 的 INT8 乘积和求解器的 16 位 trailing 更新，编码与 CRT 重构由 32 位整数 shader 完成；CPU 负责分解 panel、残差检查、小规模乘法以及含非有限值的输入。两者共享统一内存（图中标出实测 DRAM 带宽）。CPU 块中，FMOPA/cyc 指每周期的 SME 外积指令数，NEON 宽度指每核的 128 位 FMA 流水线数。}
+\label{fig:architecture}
+\end{figure}

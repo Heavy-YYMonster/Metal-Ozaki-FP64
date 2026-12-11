@@ -1,0 +1,217 @@
+% Figure 6: Compact editorial dense solvers at order 16k + Stage 3 crossover (Apple M5 Pro)
+\begin{figure}[!htbp]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[x=1mm, y=1mm, font=\sffamily]
+  % Outer editorial card (165.0 mm x 55.0 mm -> 1:1 physical scale at \linewidth = 165.1 mm)
+  \fill[white, rounded corners=3pt] (0,0) rectangle (165.0,55.0);
+  \draw[rulecol, rounded corners=3pt, line width=0.6pt] (0,0) rectangle (165.0,55.0);
+
+  % Vertical divider between Left (2x2 bars) and Right (crossover) panels
+  \draw[gridcol, line width=0.55pt] (109.5,1.8) -- (109.5,53.2);
+
+  % ================= PANEL (a): 2x2 HORIZONTAL SMALL-MULTIPLE GRID (x = 2.5 .. 107.5) =================
+  \node[anchor=west, font=\sffamily\fontsize{7.3}{8.3}\selectfont\bfseries, text=navy] at (2.6,52.8)
+    {(a) Dense solvers at order 16k};
+
+  % Shared layout geometry:
+  %   Left y-labels anchor=east at x = 17.2 mm
+  %   Col 1 (LU) track:       x1 = 18.0 .. 55.2 mm (37.2 mm)
+  %   Col 2 (Cholesky) track: x2 = 62.6 .. 99.8 mm (37.2 mm)
+  %   Top Row (Real, 0..12 TFLOPS):    scale = 3.10 mm/TF   (ticks 0, 4, 8, 12 at +0, +12.4, +24.8, +37.2)
+  %   Bottom Row (Complex, 0..18 TF):  scale = 2.0667 mm/TF (ticks 0, 6, 12, 18 at +0, +12.4, +24.8, +37.2)
+  %   Bar height h = 1.85 mm (+/-0.925), pitch = 2.50 mm, CPU/Hybrid extra gap +1.15 mm (3.65 mm c-to-c)
+
+  % --- TOP ROW: REAL LU & REAL CHOLESKY (y_axis = 31.1 .. 47.6) ---
+  \node[anchor=south west, inner xsep=0pt, inner ysep=0.8pt,
+        font=\sffamily\fontsize{6.3}{7.1}\selectfont\bfseries, text=navy] at (18.0,48.2) {Real LU};
+  \node[anchor=south west, inner xsep=0pt, inner ysep=0.8pt,
+        font=\sffamily\fontsize{6.3}{7.1}\selectfont\bfseries, text=teal] at (62.6,48.2) {Real Cholesky};
+
+  % Shared y-labels (Top Row)
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont, text=slate] at (17.2,46.35) {Accelerate};
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont, text=slate] at (17.2,43.85) {OpenBLAS};
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont, text=ink]   at (17.2,41.35) {SME+NEON};
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont, text=ink]   at (17.2,37.65) {Stage 3};
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont, text=ink]   at (17.2,35.15) {Stage 2};
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont\bfseries, text=ink] at (17.2,32.65) {Stage 1};
+
+  % Gridlines, spines, ticks, and CPU/Hybrid dashed separator for Top Row
+  \foreach \xorig in {18.0, 62.6} {
+    \foreach \v/\dx in {0/0, 4/12.4, 8/24.8, 12/37.2} {
+      \pgfmathsetmacro{\gx}{\xorig + \dx}
+      \draw[gridcol, densely dashed, line width=0.42pt] (\gx,31.1) -- (\gx,47.6);
+      \draw[slate, line width=0.48pt] (\gx,31.1) -- (\gx,30.4);
+      \node[anchor=north, inner ysep=0.8pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=muted] at (\gx,30.2) {\v};
+    }
+    \draw[slate, line width=0.55pt] (\xorig,31.1) -- (\xorig+37.6,31.1);
+    \draw[slate, line width=0.55pt] (\xorig,31.1) -- (\xorig,47.6);
+    \draw[gridcol, densely dashed, line width=0.55pt] (\xorig,39.50) -- (\xorig+37.6,39.50);
+  }
+  \draw[gridcol, densely dashed, line width=0.55pt] (3.0,39.50) -- (17.2,39.50);
+
+  % Top-Left bars: Real LU (scale = 3.10 mm/TF; values 0.464, 0.558, 0.855 | 2.442, 3.818, 9.140)
+  \fill[slate!42, rounded corners=0.75pt]    (18.0,45.425) rectangle (19.44,47.275);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=slate] at (20.1,46.35) {0.46};
+  \fill[slate!68, rounded corners=0.75pt]    (18.0,42.925) rectangle (19.73,44.775);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=slate] at (20.4,43.85) {0.56};
+  \fill[slate, rounded corners=0.75pt]       (18.0,40.425) rectangle (20.65,42.275);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=ink]   at (21.3,41.35) {0.85};
+
+  \fill[cerulean!38, rounded corners=0.75pt] (18.0,36.725) rectangle (25.57,38.575);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=navy]  at (26.25,37.65) {2.44};
+  \fill[cerulean!70, rounded corners=0.75pt] (18.0,34.225) rectangle (29.84,36.075);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=navy]  at (30.55,35.15) {3.82};
+  \fill[ceruleandk, rounded corners=0.75pt]  (18.0,31.725) rectangle (46.33,33.575);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.9}{6.4}\selectfont\bfseries, text=ceruleandk] at (47.05,32.65) {9.14};
+
+  % Top-Right bars: Real Cholesky (scale = 3.10 mm/TF; values 0.474, 0.585, 0.778 | 2.510, 3.598, 10.859)
+  \fill[slate!42, rounded corners=0.75pt] (62.6,45.425) rectangle (64.07,47.275);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=slate] at (64.75,46.35) {0.47};
+  \fill[slate!68, rounded corners=0.75pt] (62.6,42.925) rectangle (64.41,44.775);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=slate] at (65.10,43.85) {0.59};
+  \fill[slate, rounded corners=0.75pt]    (62.6,40.425) rectangle (65.01,42.275);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=ink]   at (65.70,41.35) {0.78};
+
+  \fill[teal!38, rounded corners=0.75pt]  (62.6,36.725) rectangle (70.38,38.575);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=teal]  at (71.05,37.65) {2.51};
+  \fill[teal!68, rounded corners=0.75pt]  (62.6,34.225) rectangle (73.75,36.075);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=teal]  at (74.45,35.15) {3.60};
+  \fill[teal, rounded corners=0.75pt]     (62.6,31.725) rectangle (96.26,33.575);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.9}{6.4}\selectfont\bfseries, text=teal] at (96.95,32.65) {10.86};
+
+  % --- BOTTOM ROW: COMPLEX LU & COMPLEX CHOLESKY (y_axis = 7.6 .. 24.1) ---
+  \node[anchor=south west, inner xsep=0pt, inner ysep=0.8pt,
+        font=\sffamily\fontsize{6.3}{7.1}\selectfont\bfseries, text=navy] at (18.0,24.7) {Complex LU};
+  \node[anchor=south west, inner xsep=0pt, inner ysep=0.8pt,
+        font=\sffamily\fontsize{6.3}{7.1}\selectfont\bfseries, text=teal] at (62.6,24.7) {Complex Cholesky};
+
+  % Shared y-labels (Bottom Row)
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont, text=slate] at (17.2,22.85) {Accelerate};
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont, text=slate] at (17.2,20.35) {OpenBLAS};
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont, text=ink]   at (17.2,17.85) {SME+NEON};
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont, text=ink]   at (17.2,14.15) {Stage 3};
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont, text=ink]   at (17.2,11.65) {Stage 2};
+  \node[anchor=east, inner ysep=0.5pt, font=\sffamily\fontsize{6.0}{6.6}\selectfont\bfseries, text=ink] at (17.2,9.15)  {Stage 1};
+
+  % Gridlines, spines, ticks, and CPU/Hybrid dashed separator for Bottom Row
+  \foreach \xorig in {18.0, 62.6} {
+    \foreach \v/\dx in {0/0, 6/12.4, 12/24.8, 18/37.2} {
+      \pgfmathsetmacro{\gx}{\xorig + \dx}
+      \draw[gridcol, densely dashed, line width=0.42pt] (\gx,7.6) -- (\gx,24.1);
+      \draw[slate, line width=0.48pt] (\gx,7.6) -- (\gx,6.9);
+      \node[anchor=north, inner ysep=0.8pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=muted] at (\gx,6.7) {\v};
+    }
+    \draw[slate, line width=0.55pt] (\xorig,7.6) -- (\xorig+37.6,7.6);
+    \draw[slate, line width=0.55pt] (\xorig,7.6) -- (\xorig,24.1);
+    \draw[gridcol, densely dashed, line width=0.55pt] (\xorig,16.00) -- (\xorig+37.6,16.00);
+  }
+  \draw[gridcol, densely dashed, line width=0.55pt] (3.0,16.00) -- (17.2,16.00);
+
+  % Bottom-Left bars: Complex LU (scale = 2.0667 mm/TF; values 0.508, 0.611, 1.214 | 3.806, 7.001, 13.641)
+  \fill[slate!42, rounded corners=0.75pt]    (18.0,21.925) rectangle (19.05,23.775);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=slate] at (19.75,22.85) {0.51};
+  \fill[slate!68, rounded corners=0.75pt]    (18.0,19.425) rectangle (19.26,21.275);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=slate] at (19.95,20.35) {0.61};
+  \fill[slate, rounded corners=0.75pt]       (18.0,16.925) rectangle (20.51,18.775);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=ink]   at (21.20,17.85) {1.21};
+
+  \fill[cerulean!38, rounded corners=0.75pt] (18.0,13.225) rectangle (25.87,15.075);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=navy]  at (26.55,14.15) {3.81};
+  \fill[cerulean!70, rounded corners=0.75pt] (18.0,10.725) rectangle (32.47,12.575);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=navy]  at (33.15,11.65) {7.00};
+  \fill[ceruleandk, rounded corners=0.75pt]  (18.0,8.225)  rectangle (46.19,10.075);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.9}{6.4}\selectfont\bfseries, text=ceruleandk] at (46.90,9.15) {13.64};
+
+  % Bottom-Right bars: Complex Cholesky (scale = 2.0667 mm/TF; values 0.500, 0.589, 1.004 | 3.709, 6.553, 16.179)
+  \fill[slate!42, rounded corners=0.75pt] (62.6,21.925) rectangle (63.63,23.775);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=slate] at (64.35,22.85) {0.50};
+  \fill[slate!68, rounded corners=0.75pt] (62.6,19.425) rectangle (63.82,21.275);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=slate] at (64.55,20.35) {0.59};
+  \fill[slate, rounded corners=0.75pt]    (62.6,16.925) rectangle (64.67,18.775);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=ink]   at (65.40,17.85) {1.00};
+
+  \fill[teal!38, rounded corners=0.75pt]  (62.6,13.225) rectangle (70.27,15.075);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=teal]  at (70.95,14.15) {3.71};
+  \fill[teal!68, rounded corners=0.75pt]  (62.6,10.725) rectangle (76.14,12.575);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.8}{6.3}\selectfont, text=teal]  at (76.85,11.65) {6.55};
+  \fill[teal, rounded corners=0.75pt]     (62.6,8.225)  rectangle (96.04,10.075);
+  \node[anchor=west, fill=white, inner sep=0.4pt, font=\sffamily\fontsize{5.9}{6.4}\selectfont\bfseries, text=teal] at (96.75,9.15) {16.18};
+
+  % Shared bottom x-label for Panel (a)
+  \node[anchor=south, inner ysep=0.8pt, font=\sffamily\fontsize{6.2}{6.8}\selectfont\bfseries, text=slate] at (58.9,1.2)
+    {Effective FP64 Rate (TFLOPS)};
+
+  % ================= PANEL (b): STAGE 3 CROSSOVER vs SME+NEON (x = 111.5 .. 162.5) =================
+  \node[anchor=west, font=\sffamily\fontsize{7.3}{8.3}\selectfont\bfseries, text=navy] at (111.5,52.8)
+    {(b) Stage 3 vs.\ SME+NEON (real)};
+
+  \begin{semilogxaxis}[
+    at={(121.0mm,10.8mm)}, anchor=south west,
+    paper axis, scale only axis,
+    width=41.0mm, height=36.8mm,
+    axis x line*=bottom, axis y line*=left,
+    xtick pos=bottom, ytick pos=left,
+    tick align=outside,
+    log basis x=2,
+    xmin=880, xmax=23500, ymin=0.5, ymax=3.75,
+    xtick={1024,2048,4096,8192,16384},
+    xticklabels={1k,2k,4k,8k,16k}, minor x tick num=0,
+    ytick={0.5,1,1.5,2,2.5,3,3.5},
+    yticklabels={0.5,1.0,1.5,2.0,2.5,3.0,3.5},
+    grid=major,
+    tick label style={text=muted, font=\sffamily\fontsize{5.9}{6.5}\selectfont},
+    xlabel={Matrix order $N$},
+    xlabel style={at={(axis description cs:0.5,0)}, anchor=north, yshift=-5.2mm,
+      text=slate, font=\sffamily\fontsize{6.2}{6.8}\selectfont\bfseries},
+    ylabel={Speedup over SME+NEON},
+    ylabel style={at={(axis description cs:-0.21,0.5)}, anchor=south,
+      text=slate, font=\sffamily\fontsize{6.2}{6.8}\selectfont\bfseries},
+    legend style={at={(0.04,0.96)}, anchor=north west, draw=rulecol, fill=white,
+      fill opacity=0.92, text opacity=1,
+      font=\sffamily\fontsize{5.9}{6.6}\selectfont, inner sep=1.6pt,
+      row sep=-0.5pt, cells={anchor=west}},
+  ]
+    % Subtle shading below breakeven (y in [0.5, 1]) + light top/right framing rules
+    \fill[slate!9] (axis cs:880,0.5) rectangle (axis cs:23500,1);
+    \draw[gridcol, line width=0.45pt] (axis cs:880,3.75) -- (axis cs:23500,3.75) -- (axis cs:23500,0.5);
+
+    % Breakeven dashed line and inline label
+    \addplot[slate, dashed, line width=0.65pt, forget plot] coordinates {(880,1) (23500,1)};
+    \node[anchor=south east, font=\sffamily\fontsize{5.6}{6.2}\selectfont, text=slate]
+      at (axis cs:22200,1.05) {Breakeven ($1\times$)};
+    \node[anchor=east, font=\sffamily\fontsize{5.3}{5.9}\selectfont, text=muted]
+      at (axis cs:22200,0.74) {CPU faster};
+
+    % Exact single-rounded Stage 3 vs SME+NEON curves
+    \addplot[cerulean, thick, mark=*, mark size=1.5pt]
+      coordinates {(1024,0.946) (2048,1.126) (4096,1.348) (8192,1.892) (16384,2.939)};
+    \addlegendentry{LU}
+    \addplot[teal, thick, mark=square*, mark size=1.4pt]
+      coordinates {(1024,1.042) (2048,1.452) (4096,2.094) (8192,2.927) (16384,3.332)};
+    \addlegendentry{Cholesky}
+
+    % Bold endpoint callouts at 16k (clear of both curves and right spine)
+    \node[anchor=south, fill=white, inner sep=0.5pt,
+      font=\sffamily\fontsize{5.9}{6.5}\selectfont\bfseries, text=teal]
+      at (axis cs:16384,3.41) {$3.3\times$};
+    \node[anchor=north east, fill=white, inner sep=0.5pt,
+      font=\sffamily\fontsize{5.9}{6.5}\selectfont\bfseries, text=ceruleandk]
+      at (axis cs:22400,2.72) {$2.9\times$};
+  \end{semilogxaxis}
+\end{tikzpicture}
+\end{adjustbox}
+\bicaption{\textbf{Dense linear solvers on the M5 Pro.}
+(a)~Effective TFLOPS at order 16k (including refinement and residual checks) on
+well-conditioned systems with one right-hand side (Section~\ref{sec:setup}).
+Real Accelerate uses a blocked factorization ($n_b = 512$) over its DGEMM
+because its LAPACK routines run single-threaded (0.35~TFLOPS for LU and 0.21
+for Cholesky, in an earlier measurement). Stage~2 runs at $s = 8$ ($s = 9$ for real Cholesky); Stage~1
+uses automatic precision (BF16 for real Cholesky, FP16 otherwise) and converges
+in 2--4 steps with $\eta \le 4.7\times 10^{-3}$.
+(b)~Speedup of Stage~3 ($s = 16$) over our SME+NEON CPU solver for real systems
+across orders (separate sweep); values above $1\times$ favor the hybrid solver.}{\textbf{M5 Pro 上的稠密线性求解器。}
+(a)~16k 阶单右端项良态系统（第~\ref{sec:setup} 节）的等效 TFLOPS（含精化与残差检查）。实数 Accelerate 采用基于其 DGEMM 的分块分解（$n_b = 512$），因为其默认 LAPACK 例程为单线程（LU 仅 0.35~TFLOPS，Cholesky 仅 0.21，在更早的一次测量中）。Stage~2 取 $s = 8$（实数 Cholesky 为 $s = 9$）；Stage~1 使用自动精度（实数 Cholesky 为 BF16，其余为 FP16），在 2--4 步内收敛，$\eta \le 4.7\times 10^{-3}$。
+(b)~全精度混合求解器（Stage~3，$s = 16$）相对我们 SME+NEON CPU 求解器在实数系统上跨阶数的加速比（独立扫描）；高于 $1\times$ 表示混合求解器更快。}
+\label{fig:solvers}
+\end{figure}

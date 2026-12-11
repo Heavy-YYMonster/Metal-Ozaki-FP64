@@ -1,0 +1,23 @@
+include LICENSE
+include Makefile
+include README.md
+include README_zh-CN.md
+include CITATION.cff
+include build_manifest.json
+include pyproject.toml
+include setup.py
+include MANIFEST.in
+
+recursive-include csrc *
+recursive-include examples *
+recursive-include extensions/mlx *
+recursive-include wrappers/python/metal_ozaki *.py
+
+prune build
+prune dist
+prune .venv
+prune archive
+prune tools
+prune wrappers/python/metal_ozaki/_native
+global-exclude *.o *.a *.dylib *.so *.air *.metallib *.pyc *.pyo .DS_Store
+recursive-exclude * __pycache__

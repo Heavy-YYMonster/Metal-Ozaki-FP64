@@ -1,0 +1,147 @@
+% Figure 1: Full-width editorial dual-panel headline performance overview on Apple M5 Pro
+\begin{figure}[!t]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[x=1mm, y=1mm, font=\sffamily]
+  % Outer editorial card (165.0 mm x 66.0 mm -> 1:1 physical scale at \linewidth = 165.1 mm)
+  \fill[white, rounded corners=3pt] (0,-3.0) rectangle (165.0,63.0);
+  \draw[rulecol, rounded corners=3pt, line width=0.6pt] (0,-3.0) rectangle (165.0,63.0);
+
+  % Top title banner (single subfigure labeling: only panel headers carry (a) and (b))
+  \node[anchor=west, font=\sffamily\fontsize{8.5}{9.6}\selectfont\bfseries, text=navy] at (3.0,59.5)
+    {FP64 Linear Algebra on Apple M5 Pro: GPU Neural Accelerators vs.\ the CPU};
+  \node[anchor=west, font=\sffamily\fontsize{6.8}{7.8}\selectfont, text=slate] at (3.0,55.6)
+    {Effective FP64 throughput (TFLOPS); dense linear solvers also show speedup over Accelerate.};
+  \draw[gridcol, line width=0.55pt] (3.0,53.0) -- (162.0,53.0);
+
+  % Vertical divider between Left and Right panels
+  \draw[gridcol, line width=0.55pt] (84.5,0.8) -- (84.5,51.4);
+
+  % ================= LEFT PANEL: EXACT MATRIX PRODUCTS (x = 3.0 .. 83.0) =================
+  \node[anchor=west, font=\sffamily\fontsize{7.2}{8.2}\selectfont\bfseries, text=ink] at (3.0,50.0)
+    {(a) Real Matrix Products (INT8 $\to$ FP64, \textit{s} = 16)};
+
+  % Left plot coordinate mapping: x0 = 35.6 mm (0 TFLOPS), scale = 7.6 mm per TFLOPS -> 4.0 TFLOPS at 66.0 mm
+  \foreach \v in {0,1,2,3,4} {
+    \pgfmathsetmacro{\gx}{35.6 + \v*7.6}
+    \draw[gridcol, densely dashed, line width=0.45pt] (\gx, 6.2) -- (\gx, 44.4);
+    \draw[slate, line width=0.5pt] (\gx, 6.2) -- (\gx, 5.2);
+    \node[anchor=north, font=\sffamily\fontsize{6.3}{7.0}\selectfont, text=muted] at (\gx, 5.0) {\v};
+  }
+  \draw[slate, line width=0.6pt] (35.6, 6.2) -- (68.2, 6.2);
+  \draw[slate, line width=0.6pt] (35.6, 6.2) -- (35.6, 44.4);
+  \node[anchor=north, font=\sffamily\fontsize{6.3}{7.0}\selectfont\bfseries, text=slate] at (51.9, 1.6)
+    {Effective FP64 Rate (TFLOPS)};
+
+  % s=16 INT8 bound line: 60.38/16 = 3.77375 -> 35.6 + 3.77375*7.6 = 64.28
+  \draw[amber, dashed, line width=0.8pt] (64.28, 6.2) -- (64.28, 38.6);
+  \node[fill=ambertint, draw=amber, rounded corners=1.5pt, inner xsep=2.4pt, inner ysep=1.4pt,
+        font=\sffamily\fontsize{6.2}{7.2}\selectfont\bfseries, text=amberdk,
+        anchor=south, align=center] at (64.28, 38.6)
+    {\textit{s} = 16 INT8 bound\\3.77 TFLOPS};
+
+  % Row L1 (yc=41.2): Accelerate 8192 (0.518 TFLOPS -> 3.94 mm)
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=ink] at (34.5, 41.2) {Accelerate CPU (\textit{N} = 8192)};
+  \fill[slate!75, rounded corners=1pt] (35.6, 39.5) rectangle (39.54, 42.9);
+  \node[anchor=west, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=slate] at (40.3, 41.2) {0.52};
+
+  % Row L2 (yc=35.0): SME+NEON CPU 8192 (1.288 TFLOPS -> 9.79 mm)
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=ink] at (34.5, 35.0) {SME+NEON CPU (\textit{N} = 8192)};
+  \fill[slate, rounded corners=1pt] (35.6, 33.3) rectangle (45.39, 36.7);
+  \node[anchor=west, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=ink] at (46.15, 35.0) {1.29};
+
+  % Row L3 (yc=28.8): CPU SME+NEON pinned ceiling (1.68 TFLOPS -> 12.77 mm)
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=slate] at (34.5, 28.8) {CPU FP64 ceiling};
+  \fill[slate!25, draw=slate, densely dashed, line width=0.55pt, rounded corners=1pt] (35.6, 27.1) rectangle (48.37, 30.5);
+  \node[anchor=west, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=slate] at (49.1, 28.8) {1.68};
+
+  % Row L4 (yc=22.6): Std 8192 s=16 (3.575 TFLOPS -> 27.17 mm)
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=navy] at (34.5, 22.6) {Standard (\textit{N} = 8192)};
+  \fill[cerulean, rounded corners=1pt] (35.6, 20.9) rectangle (62.77, 24.3);
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=white] at (61.85, 22.6) {3.57 (95\%)};
+
+  % Row L5 (yc=16.4): Smirnov 12k s=16, isolated process, Table 2 (3.867 TFLOPS -> 29.39 mm)
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=teal] at (34.5, 16.4) {Smirnov (\textit{N} = 12k)};
+  \fill[teal, rounded corners=1pt] (35.6, 14.7) rectangle (64.99, 18.1);
+  \node[anchor=west, fill=white, inner sep=0.6pt, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=teal] at (65.8, 16.4) {3.87};
+
+  % Row L6 (yc=10.2): Winograd 16k s=16, isolated process, Table 2 (3.820 TFLOPS -> 29.03 mm)
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=teal] at (34.5, 10.2) {Winograd (\textit{N} = 16k)};
+  \fill[teal!82, rounded corners=1pt] (35.6, 8.5) rectangle (64.63, 11.9);
+  \node[anchor=west, fill=white, inner sep=0.6pt, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=teal] at (65.45, 10.2) {3.82};
+
+  % ================= RIGHT PANEL: 16k DENSE SOLVERS (x = 86.5 .. 162.5) =================
+  \node[anchor=west, font=\sffamily\fontsize{7.2}{8.2}\selectfont\bfseries, text=ink] at (86.5,50.0)
+    {(b) Real Linear Solvers};
+
+  % Right plot coordinate mapping: x0 = 116.5 mm (0 TFLOPS), scale = 2.25 mm per TFLOPS -> 12 TFLOPS at 143.5 mm
+  \foreach \v in {0,2,4,6,8,10,12} {
+    \pgfmathsetmacro{\gx}{116.5 + \v*2.25}
+    \draw[gridcol, densely dashed, line width=0.45pt] (\gx, 6.2) -- (\gx, 44.4);
+    \draw[slate, line width=0.5pt] (\gx, 6.2) -- (\gx, 5.2);
+    \node[anchor=north, font=\sffamily\fontsize{6.3}{7.0}\selectfont, text=muted] at (\gx, 5.0) {\v};
+  }
+  \draw[slate, line width=0.6pt] (116.5, 6.2) -- (145.0, 6.2);
+  \draw[slate, line width=0.6pt] (116.5, 6.2) -- (116.5, 44.4);
+  \node[anchor=north, font=\sffamily\fontsize{6.3}{7.0}\selectfont\bfseries, text=slate] at (130.0, 1.6)
+    {Effective FP64 Rate (TFLOPS)};
+
+  % LU (N = 16k) group (4 bars: height 2.4 mm, pitch 3.8 mm)
+  \node[anchor=west, font=\sffamily\fontsize{6.6}{7.4}\selectfont\bfseries, text=navy] at (86.5, 44.2) {LU (\textit{N} = 16k)};
+
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=slate] at (115.4, 41.0) {Accelerate CPU};
+  \fill[slate!75, rounded corners=1pt] (116.5, 39.8) rectangle (117.54, 42.2); % 0.464
+  \node[anchor=west, fill=white, inner sep=0.6pt, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=slate] at (118.3, 41.0) {0.46 (1.0$\times$)};
+
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=ink] at (115.4, 37.2) {SME+NEON CPU};
+  \fill[slate, rounded corners=1pt] (116.5, 36.0) rectangle (118.42, 38.4); % 0.855
+  \node[anchor=west, fill=white, inner sep=0.6pt, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=ink] at (119.2, 37.2) {0.85 (1.8$\times$)};
+
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=navy] at (115.4, 33.4) {Hybrid Stage 3 (INT8)};
+  \fill[cerulean!60, rounded corners=1pt] (116.5, 32.2) rectangle (122.00, 34.6); % 2.442
+  \node[anchor=west, fill=white, inner sep=0.6pt, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=navy] at (122.8, 33.4) {2.44 (5.3$\times$)};
+
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=ceruleandk] at (115.4, 29.6) {Hybrid Stage 1 (FP16)};
+  \fill[cerulean, rounded corners=1pt] (116.5, 28.4) rectangle (137.07, 30.8); % 9.140
+  \node[anchor=west, fill=white, inner sep=0.6pt, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=ceruleandk] at (137.85, 29.6) {9.14 (19.7$\times$)};
+
+  % Subtle horizontal separator between LU and Cholesky
+  \draw[gridcol, line width=0.5pt] (86.5, 26.6) -- (162.0, 26.6);
+
+  % Cholesky (N = 16k) group (4 bars: height 2.4 mm, pitch 3.8 mm)
+  \node[anchor=west, font=\sffamily\fontsize{6.6}{7.4}\selectfont\bfseries, text=teal] at (86.5, 23.8) {Cholesky (\textit{N} = 16k)};
+
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=slate] at (115.4, 20.6) {Accelerate CPU};
+  \fill[slate!75, rounded corners=1pt] (116.5, 19.4) rectangle (117.57, 21.8); % 0.474
+  \node[anchor=west, fill=white, inner sep=0.6pt, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=slate] at (118.35, 20.6) {0.47 (1.0$\times$)};
+
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=ink] at (115.4, 16.8) {SME+NEON CPU};
+  \fill[slate, rounded corners=1pt] (116.5, 15.6) rectangle (118.25, 18.0); % 0.778
+  \node[anchor=west, fill=white, inner sep=0.6pt, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=ink] at (119.05, 16.8) {0.78 (1.6$\times$)};
+
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=teal] at (115.4, 13.0) {Hybrid Stage 3 (INT8)};
+  \fill[teal!55, rounded corners=1pt] (116.5, 11.8) rectangle (122.15, 14.2); % 2.510
+  \node[anchor=west, fill=white, inner sep=0.6pt, font=\sffamily\fontsize{6.2}{7.0}\selectfont, text=teal] at (122.95, 13.0) {2.51 (5.3$\times$)};
+
+  \node[anchor=east, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=teal] at (115.4, 9.2) {Hybrid Stage 1 (BF16)};
+  \fill[teal, rounded corners=1pt] (116.5, 8.0) rectangle (140.93, 10.4); % 10.859 (automatic BF16)
+  \node[anchor=west, fill=white, inner sep=0.6pt, font=\sffamily\fontsize{6.2}{7.0}\selectfont\bfseries, text=teal] at (141.7, 9.2) {10.86 (22.9$\times$)};
+
+\end{tikzpicture}
+\end{adjustbox}
+\bicaption{\textbf{FP64 linear algebra on the M5 Pro.}
+(a)~Real products at $s{=}16$ against CPU baselines at the same order, the
+CPU's modeled FP64 ceiling, and the $s{=}16$ INT8 bound; Smirnov (order 12k)
+and Winograd (order 16k) apply subcubic schemes over Ozaki-II with
+bit-identical results (Table~\ref{tab:fastmm}).
+(b)~Real dense linear solvers on well-conditioned systems of order 16k with one
+right-hand side, with speedups over Accelerate (a blocked factorization over its
+DGEMM). Both hybrid stages run
+factorization panels on the CPU and trailing updates on the GPU: Stage~3 with
+INT8 Ozaki-II at $s{=}16$, and Stage~1 with 16-bit updates (FP16 for LU, BF16 for
+Cholesky) and FP64 iterative refinement. All solutions meet the FP64 backward-error target of
+Section~\ref{sec:solvers}.}{\textbf{M5 Pro 上的 FP64 线性代数。}
+(a)~$s{=}16$ 实数矩阵乘法与同阶 CPU 基线、CPU 的 FP64 模型上限以及 $s{=}16$ INT8 上限的对比；Smirnov（12k 阶）与 Winograd（16k 阶）是基于 Ozaki-II 的亚立方方案，结果逐位一致（表~\ref{tab:fastmm}）。
+(b)~16k 阶、单右端项良态系统上的实数稠密线性求解器，以及相对 Accelerate（基于其 DGEMM 的分块分解）的加速比。两个混合阶段都在 CPU 上做 panel 分解、在 GPU 上做 trailing 更新：阶段~3 用 $s{=}16$ 的 INT8 Ozaki-II，阶段~1 用 16 位更新（LU 用 FP16，Cholesky 用 BF16）加 FP64 迭代精化。所有解都达到第~\ref{sec:solvers} 节的 FP64 后向误差目标。}
+\label{fig:headline}
+\end{figure}

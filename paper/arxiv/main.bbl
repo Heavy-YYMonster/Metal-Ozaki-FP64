@@ -1,0 +1,449 @@
+\begin{thebibliography}{52}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[McCalpin(1995)]{mccalpin1995stream}
+John~D. McCalpin.
+\newblock Memory bandwidth and machine balance in current high performance
+  computers.
+\newblock \emph{IEEE Computer Society Technical Committee on Computer
+  Architecture (TCCA) Newsletter}, pages 19--25, December 1995.
+
+\bibitem[Sch{\"u}ler et~al.(2020)Sch{\"u}ler, Gole{\v{z}}, Murakami, Bittner,
+  Herrmann, Strand, Werner, and Eckstein]{schuler2020nessi}
+Michael Sch{\"u}ler, Denis Gole{\v{z}}, Yuta Murakami, Nikolaj Bittner, Andreas
+  Herrmann, Hugo U.~R. Strand, Philipp Werner, and Martin Eckstein.
+\newblock {NESSi}: The {Non-Equilibrium Systems Simulation} package.
+\newblock \emph{Computer Physics Communications}, 257:\penalty0 107484, 2020.
+\newblock \doi{10.1016/j.cpc.2020.107484}.
+
+\bibitem[K{\"u}nzel et~al.(2027)K{\"u}nzel, Sch{\"u}ler, Gole{\v{z}}, Murakami,
+  Ray, Stahl, Li, Strand, Werner, and Eckstein]{kunzel2026nessi2}
+Fabian K{\"u}nzel, Michael Sch{\"u}ler, Denis Gole{\v{z}}, Yuta Murakami, Sujay
+  Ray, Christopher Stahl, Jiajun Li, Hugo U.~R. Strand, Philipp Werner, and
+  Martin Eckstein.
+\newblock {NESSi} 2.0: The {Non-Equilibrium Systems Simulation} package version
+  2.0.
+\newblock \emph{Computer Physics Communications}, 330:\penalty0 110456, 2027.
+\newblock \doi{10.1016/j.cpc.2026.110456}.
+\newblock URL \url{https://arxiv.org/abs/2605.02606}.
+
+\bibitem[Zhang(2026)]{zhang2026sme}
+Huanyu Zhang.
+\newblock Cluster-shared {SME} on {Apple M5 Pro}: Concurrency, thread
+  placement, and placement-aware claiming.
+\newblock \url{https://github.com/Heavy-YYMonster/Apple-M5-SME-Research}, 2026.
+\newblock Manuscript under review.
+
+\bibitem[{MLX Contributors}(2026)]{mlxdtypes}
+{MLX Contributors}.
+\newblock {MLX} documentation: Data types.
+\newblock
+  \url{https://ml-explore.github.io/mlx/build/html/python/data_types.html},
+  2026.
+\newblock Accessed December 2026.
+
+\bibitem[{Arm Ltd.}(2022)]{arm2022sme}
+{Arm Ltd.}
+\newblock \emph{{Arm} Architecture Reference Manual Supplement: The {Scalable
+  Matrix Extension (SME)}, for {Armv9-A}}, February 2022.
+\newblock DDI 0616, Issue A.a.
+
+\bibitem[Remke and Breuer(2024)]{remke2024sme}
+Stefan Remke and Alexander Breuer.
+\newblock Hello {SME}! {Generating} fast matrix multiplication kernels using
+  the {Scalable Matrix Extension}.
+\newblock In \emph{SC24-W: Workshops of the International Conference for High
+  Performance Computing, Networking, Storage and Analysis}, pages 1443--1454.
+  IEEE, 2024.
+\newblock \doi{10.1109/SCW63240.2024.00185}.
+\newblock URL \url{https://arxiv.org/abs/2409.18779}.
+
+\bibitem[Deng et~al.(2026)Deng, Yang, Fang, and Dong]{deng2026sme}
+Chencheng Deng, Weiling Yang, Jianbin Fang, and Dezun Dong.
+\newblock Demystifying {ARM SME} to optimize general matrix multiplications.
+\newblock In \emph{2026 {IEEE} International Parallel and Distributed
+  Processing Symposium ({IPDPS})}, pages 1233--1245. IEEE, 2026.
+\newblock \doi{10.1109/IPDPS65963.2026.00102}.
+\newblock URL \url{https://arxiv.org/abs/2512.21473}.
+
+\bibitem[{Apple Inc.}(2026)]{applempp2026}
+{Apple Inc.}
+\newblock {Metal Performance Primitives Programming Guide}.
+\newblock
+  \url{https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf},
+  2026.
+\newblock Version 1, March 2026.
+
+\bibitem[Zakharko(2025)]{tzakharko}
+Taras Zakharko.
+\newblock Investigating the {GPU} {Neural Accelerators} on {Apple} {A19}/{M5}.
+\newblock
+  \url{https://tzakharko.github.io/apple-neural-accelerators-benchmark/}, 2025.
+\newblock Online benchmark report, accessed 2026-12.
+
+\bibitem[Ozaki et~al.(2026)Ozaki, Uchino, and Imamura]{ozaki2026ozaki2}
+Katsuhisa Ozaki, Yuki Uchino, and Toshiyuki Imamura.
+\newblock {Ozaki} scheme {II}: A {GEMM}-oriented emulation of floating-point
+  matrix multiplication using an integer modular technique.
+\newblock \emph{The International Journal of High Performance Computing
+  Applications}, 2026.
+\newblock \doi{10.1177/10943420261467787}.
+\newblock URL \url{https://arxiv.org/abs/2504.08009}.
+\newblock Online first.
+
+\bibitem[Ozaki et~al.(2012)Ozaki, Ogita, Oishi, and Rump]{ozaki2012}
+Katsuhisa Ozaki, Takeshi Ogita, Shin'ichi Oishi, and Siegfried~M. Rump.
+\newblock Error-free transformations of matrix multiplication by using fast
+  routines of matrix multiplication and its applications.
+\newblock \emph{Numerical Algorithms}, 59\penalty0 (1):\penalty0 95--118, 2012.
+\newblock \doi{10.1007/s11075-011-9478-1}.
+
+\bibitem[Ootomo et~al.(2024)Ootomo, Ozaki, and Yokota]{ootomo2024}
+Hiroyuki Ootomo, Katsuhisa Ozaki, and Rio Yokota.
+\newblock {DGEMM} on integer matrix multiplication unit.
+\newblock \emph{The International Journal of High Performance Computing
+  Applications}, 38\penalty0 (4):\penalty0 297--313, 2024.
+\newblock \doi{10.1177/10943420241239588}.
+\newblock URL \url{https://arxiv.org/abs/2306.11975}.
+
+\bibitem[Caday(2026)]{caday2026twom}
+Peter Caday.
+\newblock The {2M} multiplication algorithm for complex matrices.
+\newblock \emph{ACM Transactions on Mathematical Software}, 2026.
+\newblock \doi{10.1145/3859285}.
+\newblock URL \url{https://arxiv.org/abs/2609.05419}.
+\newblock Online first.
+
+\bibitem[Uchino et~al.(2025)Uchino, Ozaki, and Imamura]{uchino2025sc}
+Yuki Uchino, Katsuhisa Ozaki, and Toshiyuki Imamura.
+\newblock High-performance and power-efficient emulation of matrix
+  multiplication using {INT8} matrix engines.
+\newblock In \emph{Proceedings of the SC '25 Workshops of the International
+  Conference for High Performance Computing, Networking, Storage and Analysis},
+  pages 1824--1831. ACM, 2025.
+\newblock \doi{10.1145/3731599.3767539}.
+\newblock URL \url{https://arxiv.org/abs/2508.03984}.
+
+\bibitem[{RIKEN R-CCS}(2025)]{gemmul8}
+{RIKEN R-CCS}.
+\newblock {GEMMul8}: {GEMM} emulation using {INT8}/{FP8} matrix engines based
+  on {Ozaki Scheme II}.
+\newblock \url{https://github.com/RIKEN-RCCS/GEMMul8}, 2025.
+\newblock Software (CUDA and HIP).
+
+\bibitem[Uchino et~al.(2026{\natexlab{a}})Uchino, Ma, Imamura, Ozaki, and
+  Gutsche]{uchino2026zgemm}
+Yuki Uchino, Qianxiang Ma, Toshiyuki Imamura, Katsuhisa Ozaki, and Patrick~Lars
+  Gutsche.
+\newblock Emulation of complex matrix multiplication based on the {Chinese
+  Remainder Theorem}.
+\newblock In \emph{{ISC High Performance} 2026 Research Paper Proceedings},
+  pages 1--12. IEEE, 2026{\natexlab{a}}.
+\newblock \doi{10.23919/ISC.2026.11520500}.
+\newblock URL \url{https://arxiv.org/abs/2512.08321}.
+
+\bibitem[Strassen(1969)]{strassen1969}
+Volker Strassen.
+\newblock Gaussian elimination is not optimal.
+\newblock \emph{Numerische Mathematik}, 13\penalty0 (4):\penalty0 354--356,
+  1969.
+\newblock \doi{10.1007/BF02165411}.
+
+\bibitem[Winograd(1971)]{winograd1971}
+Shmuel Winograd.
+\newblock On multiplication of $2\times 2$ matrices.
+\newblock \emph{Linear Algebra and its Applications}, 4\penalty0 (4):\penalty0
+  381--388, 1971.
+\newblock \doi{10.1016/0024-3795(71)90009-7}.
+
+\bibitem[Higham(1990)]{higham1990fast}
+Nicholas~J. Higham.
+\newblock Exploiting fast matrix multiplication within the level 3 {BLAS}.
+\newblock \emph{ACM Transactions on Mathematical Software}, 16\penalty0
+  (4):\penalty0 352--368, 1990.
+\newblock \doi{10.1145/98267.98290}.
+
+\bibitem[Dumas et~al.(2008)Dumas, Giorgi, and Pernet]{dumas2008fflas}
+Jean-Guillaume Dumas, Pascal Giorgi, and Cl{\'e}ment Pernet.
+\newblock Dense linear algebra over word-size prime fields: the {FFLAS} and
+  {FFPACK} packages.
+\newblock \emph{ACM Transactions on Mathematical Software}, 35\penalty0
+  (3):\penalty0 19:1--19:42, 2008.
+\newblock \doi{10.1145/1391989.1391992}.
+
+\bibitem[Smirnov(2013)]{smirnov2013}
+A.~V. Smirnov.
+\newblock The bilinear complexity and practical algorithms for matrix
+  multiplication.
+\newblock \emph{Computational Mathematics and Mathematical Physics},
+  53\penalty0 (12):\penalty0 1781--1795, 2013.
+\newblock \doi{10.1134/S0965542513120129}.
+
+\bibitem[{Apple Inc.}(2016)]{appleqos}
+{Apple Inc.}
+\newblock {Energy Efficiency Guide for Mac Apps}: Prioritize work at the task
+  level.
+\newblock Apple Developer Documentation Archive,
+  \url{https://developer.apple.com/library/archive/documentation/Performance/Conceptual/power_efficiency_guidelines_osx/PrioritizeWorkAtTheTaskLevel.html},
+  2016.
+
+\bibitem[{Apple Inc.}(2024)]{xnu_tsd}
+{Apple Inc.}
+\newblock {XNU} source: \texttt{libsyscall/os/tsd.h}.
+\newblock \url{https://github.com/apple-oss-distributions/xnu}, 2024.
+\newblock xnu-10002.1.13 and later, accessed December 2026.
+
+\bibitem[Carson and Higham(2018)]{carson2018gmres}
+Erin Carson and Nicholas~J. Higham.
+\newblock Accelerating the solution of linear systems by iterative refinement
+  in three precisions.
+\newblock \emph{SIAM Journal on Scientific Computing}, 40\penalty0
+  (2):\penalty0 A817--A847, 2018.
+\newblock \doi{10.1137/17M1140819}.
+
+\bibitem[Haidar et~al.(2018)Haidar, Tomov, Dongarra, and
+  Higham]{haidar2018hplmxp}
+Azzam Haidar, Stanimire Tomov, Jack Dongarra, and Nicholas~J. Higham.
+\newblock Harnessing {GPU} {Tensor Cores} for fast {FP16} arithmetic to speed
+  up mixed-precision iterative refinement solvers.
+\newblock In \emph{Proceedings of the International Conference for High
+  Performance Computing, Networking, Storage, and Analysis ({SC '18})}, pages
+  603--613. IEEE, 2018.
+\newblock \doi{10.1109/SC.2018.00050}.
+
+\bibitem[Higham and Pranesh(2021)]{higham2021spd}
+Nicholas~J. Higham and Srikara Pranesh.
+\newblock Exploiting lower precision arithmetic in solving symmetric positive
+  definite linear systems and least squares problems.
+\newblock \emph{SIAM Journal on Scientific Computing}, 43\penalty0
+  (1):\penalty0 A258--A277, 2021.
+\newblock \doi{10.1137/19M1298263}.
+
+\bibitem[Buttari et~al.(2007)Buttari, Dongarra, Langou, Langou, Luszczek, and
+  Kurzak]{buttari2007ir}
+Alfredo Buttari, Jack Dongarra, Julie Langou, Julien Langou, Piotr Luszczek,
+  and Jakub Kurzak.
+\newblock Mixed precision iterative refinement techniques for the solution of
+  dense linear systems.
+\newblock \emph{The International Journal of High Performance Computing
+  Applications}, 21\penalty0 (4):\penalty0 457--466, 2007.
+\newblock \doi{10.1177/1094342007084026}.
+
+\bibitem[Abdelfattah et~al.(2021)Abdelfattah, Anzt, Boman, Carson, Cojean,
+  Dongarra, Fox, Gates, Higham, Li, Loe, Luszczek, Pranesh, Rajamanickam,
+  Ribizel, Smith, Swirydowicz, Thomas, Tomov, Tsai, and Yang]{abdelfattah2021}
+Ahmad Abdelfattah, Hartwig Anzt, Erik~G. Boman, Erin Carson, Terry Cojean, Jack
+  Dongarra, Alyson Fox, Mark Gates, Nicholas~J. Higham, Xiaoye~S. Li, Jennifer
+  Loe, Piotr Luszczek, Srikara Pranesh, Siva Rajamanickam, Tobias Ribizel,
+  Barry~F. Smith, Kasia Swirydowicz, Stephen Thomas, Stanimire Tomov,
+  Yaohung~M. Tsai, and Ulrike~Meier Yang.
+\newblock A survey of numerical linear algebra methods utilizing
+  mixed-precision arithmetic.
+\newblock \emph{The International Journal of High Performance Computing
+  Applications}, 35\penalty0 (4):\penalty0 344--369, 2021.
+\newblock \doi{10.1177/10943420211003313}.
+
+\bibitem[Higham and Mary(2022)]{higham2022}
+Nicholas~J. Higham and Theo Mary.
+\newblock Mixed precision algorithms in numerical linear algebra.
+\newblock \emph{Acta Numerica}, 31:\penalty0 347--414, 2022.
+\newblock \doi{10.1017/S0962492922000022}.
+
+\bibitem[Petitet et~al.(2018)Petitet, Whaley, Dongarra, and
+  Cleary]{petitet2018hpl}
+Antoine Petitet, R.~Clint Whaley, Jack Dongarra, and Andy Cleary.
+\newblock {HPL} -- a portable implementation of the high-performance {Linpack}
+  benchmark for distributed-memory computers.
+\newblock \url{https://www.netlib.org/benchmark/hpl/}, 2018.
+\newblock Version 2.3.
+
+\bibitem[Zhang et~al.(2012)Zhang, Wang, and Zhang]{xianyi2012openblas}
+Xianyi Zhang, Qian Wang, and Yunquan Zhang.
+\newblock Model-driven level 3 {BLAS} performance optimization on {Loongson 3A}
+  processor.
+\newblock In \emph{2012 {IEEE} 18th International Conference on Parallel and
+  Distributed Systems ({ICPADS})}, pages 684--691. IEEE, 2012.
+\newblock \doi{10.1109/ICPADS.2012.97}.
+
+\bibitem[Goto and van~de Geijn(2008)]{goto2008anatomy}
+Kazushige Goto and Robert~A. van~de Geijn.
+\newblock Anatomy of high-performance matrix multiplication.
+\newblock \emph{ACM Transactions on Mathematical Software}, 34\penalty0
+  (3):\penalty0 12:1--12:25, 2008.
+\newblock \doi{10.1145/1356052.1356053}.
+
+\bibitem[Kawakami and Takahashi(2026)]{kawakami2026fast}
+Shota Kawakami and Daisuke Takahashi.
+\newblock Improved scaling for fast mode of {Ozaki Scheme II}.
+\newblock arXiv:2606.29129, 2026.
+\newblock URL \url{https://arxiv.org/abs/2606.29129}.
+
+\bibitem[Schwarz et~al.(2026)Schwarz, Anders, Brower, Bayraktar, Gunnels,
+  Clark, Xu, Rodriguez, Cayrols, Tabaszewski, and
+  Podlozhnyuk]{schwarz2026accuracy}
+Angelika Schwarz, Anton Anders, Cole Brower, Harun Bayraktar, John Gunnels,
+  Kate Clark, RuQing~G. Xu, Samuel Rodriguez, Sebastien Cayrols, Pawe{\l}
+  Tabaszewski, and Victor Podlozhnyuk.
+\newblock Guaranteed {DGEMM} accuracy while using reduced precision {Tensor
+  Cores} through extensions of the {Ozaki} scheme.
+\newblock In \emph{Proceedings of the Supercomputing Asia and International
+  Conference on High Performance Computing in Asia Pacific Region
+  ({SCA/HPCAsia} '26)}, pages 91--101. ACM, 2026.
+\newblock \doi{10.1145/3773656.3773670}.
+\newblock URL \url{https://arxiv.org/abs/2511.13778}.
+
+\bibitem[Uchino et~al.(2026{\natexlab{b}})Uchino, Ozaki, and
+  Imamura]{uchino2026fp8}
+Yuki Uchino, Katsuhisa Ozaki, and Toshiyuki Imamura.
+\newblock Double-precision matrix multiplication emulation via {Ozaki-II}
+  scheme with {FP8} quantization.
+\newblock arXiv:2603.10634, 2026{\natexlab{b}}.
+\newblock URL \url{https://arxiv.org/abs/2603.10634}.
+\newblock SC26 Technical Papers Archive.
+
+\bibitem[Mukunoki et~al.(2020)Mukunoki, Ozaki, Ogita, and
+  Imamura]{mukunoki2020}
+Daichi Mukunoki, Katsuhisa Ozaki, Takeshi Ogita, and Toshiyuki Imamura.
+\newblock {DGEMM} using {Tensor Cores}, and its accurate and reproducible
+  versions.
+\newblock In \emph{High Performance Computing (ISC High Performance 2020)},
+  volume 12151 of \emph{Lecture Notes in Computer Science}, pages 230--248.
+  Springer, 2020.
+\newblock \doi{10.1007/978-3-030-50743-5_12}.
+
+\bibitem[Bayraktar et~al.(2026)Bayraktar, Gunnels, and
+  Caday]{bayraktar2026fourth}
+Harun Bayraktar, John~A. Gunnels, and Peter Caday.
+\newblock The missing fourth term for the emulation {Tensor Memory Equilibrium}
+  ({TME}) model: The residue deconstruction cost.
+\newblock arXiv:2610.10924, 2026.
+\newblock URL \url{https://arxiv.org/abs/2610.10924}.
+
+\bibitem[{NVIDIA}(2026)]{cublasemu}
+{NVIDIA}.
+\newblock {cuBLAS} library user guide: Floating-point emulation.
+\newblock \url{https://docs.nvidia.com/cuda/cublas/}, 2026.
+\newblock CUDA Toolkit 13.x documentation (FP64 emulation introduced in 13.0
+  Update 2; Ozaki-II added in 13.4).
+
+\bibitem[Rostovskis and Platonenko(2026)]{arc2026}
+Rostislavs Rostovskis and Aleksandrs Platonenko.
+\newblock Emulating {DGEMM} and {ZGEMM} with {INT8} matrix engines on {Intel
+  Arc} {GPUs}: {Ozaki Scheme II} on the {Xe2} architecture.
+\newblock arXiv:2610.26945, 2026.
+\newblock URL \url{https://arxiv.org/abs/2610.26945}.
+
+\bibitem[Kouya(2026{\natexlab{a}})]{kouya2026cpu}
+Tomonori Kouya.
+\newblock {Ozaki Scheme II} is fast on {CPUs} too: Multiple-precision matrix
+  multiplication on {Intel AMX-INT8} and {Arm SVE2-i8mm}.
+\newblock arXiv:2609.27831, 2026{\natexlab{a}}.
+\newblock URL \url{https://arxiv.org/abs/2609.27831}.
+
+\bibitem[Kouya(2026{\natexlab{b}})]{kouya2026lu}
+Tomonori Kouya.
+\newblock Accelerating multiple-precision {LU} decomposition with {Ozaki Scheme
+  II}.
+\newblock arXiv:2609.29554, 2026{\natexlab{b}}.
+\newblock URL \url{https://arxiv.org/abs/2609.29554}.
+
+\bibitem[Mukunoki(2026)]{mukunoki2025dgemm}
+Daichi Mukunoki.
+\newblock {DGEMM} using {FP64} arithmetic emulation and {FP8} {Tensor Cores}
+  with {Ozaki} scheme.
+\newblock In \emph{Proceedings of the Supercomputing Asia and International
+  Conference on High Performance Computing in Asia Pacific Region Workshops
+  ({SCA/HPCAsiaWS} '26)}, pages 303--311. ACM, 2026.
+\newblock \doi{10.1145/3784828.3785017}.
+\newblock URL \url{https://arxiv.org/abs/2508.00441}.
+
+\bibitem[Tomov et~al.(2010)Tomov, Dongarra, and Baboulin]{tomov2010hybrid}
+Stanimire Tomov, Jack Dongarra, and Marc Baboulin.
+\newblock Towards dense linear algebra for hybrid {GPU} accelerated manycore
+  systems.
+\newblock \emph{Parallel Computing}, 36\penalty0 (5--6):\penalty0 232--240,
+  2010.
+\newblock \doi{10.1016/j.parco.2009.12.005}.
+
+\bibitem[Al~Farhan et~al.(2020)Al~Farhan, Abdelfattah, Tomov, Gates, Sukkari,
+  Haidar, Rosenberg, and Dongarra]{magma2020templates}
+Mohammed Al~Farhan, Ahmad Abdelfattah, Stanimire Tomov, Mark Gates, Dalal
+  Sukkari, Azzam Haidar, Robert Rosenberg, and Jack Dongarra.
+\newblock {MAGMA} templates for scalable linear algebra on emerging
+  architectures.
+\newblock \emph{The International Journal of High Performance Computing
+  Applications}, 34\penalty0 (6):\penalty0 645--658, 2020.
+\newblock \doi{10.1177/1094342020938421}.
+
+\bibitem[Dongarra and Luszczek(2026)]{dongarra2026hplmxp}
+Jack Dongarra and Piotr Luszczek.
+\newblock {HPL-MxP} benchmark: Mixed-precision algorithms, iterative
+  refinement, and scalable data generation.
+\newblock \emph{The International Journal of High Performance Computing
+  Applications}, 40\penalty0 (1):\penalty0 52--62, 2026.
+\newblock \doi{10.1177/10943420251382476}.
+\newblock URL \url{https://arxiv.org/abs/2509.19618}.
+
+\bibitem[Luszczek et~al.(2025)Luszczek, Gadepally, Anderson, Arcand, Bestor,
+  Bergeron, Bonn, Burrill, Byun, Houle, Hubbell, Jananthan, Jones, Michaleas,
+  Morales, Mullen, Prout, Reuther, Rosa, Yee, and Kepner]{luszczek2025hpl}
+Piotr Luszczek, Vijay Gadepally, LaToya Anderson, William Arcand, David Bestor,
+  William Bergeron, Alex Bonn, Daniel~J. Burrill, Chansup Byun, Michael Houle,
+  Matthew Hubbell, Hayden Jananthan, Michael Jones, Peter Michaleas, Guillermo
+  Morales, Julia Mullen, Andrew Prout, Albert Reuther, Antonio Rosa, Charles
+  Yee, and Jeremy Kepner.
+\newblock Performance and numerical aspects of decompositional factorizations
+  with {FP64} floating-point emulation in {INT8}.
+\newblock In \emph{2025 {IEEE} High Performance Extreme Computing Conference
+  ({HPEC})}, pages 1--7. IEEE, 2025.
+\newblock \doi{10.1109/HPEC67600.2025.11196192}.
+\newblock URL \url{https://arxiv.org/abs/2509.23565}.
+
+\bibitem[Kenyon and Capano(2022)]{kenyon2022apple}
+Connor Kenyon and Collin~D. Capano.
+\newblock {Apple Silicon} performance in scientific computing.
+\newblock In \emph{2022 {IEEE} High Performance Extreme Computing Conference
+  ({HPEC})}, pages 1--10. IEEE, 2022.
+\newblock \doi{10.1109/HPEC55821.2022.9926315}.
+\newblock URL \url{https://arxiv.org/abs/2211.00720}.
+
+\bibitem[H{\"u}bner et~al.(2025)H{\"u}bner, Hu, Peng, and
+  Markidis]{hubner2025apple}
+Paul H{\"u}bner, Andong Hu, Ivy Peng, and Stefano Markidis.
+\newblock {Apple vs. Oranges}: Evaluating the {Apple Silicon M-Series} {SoCs}
+  for {HPC} performance and efficiency.
+\newblock In \emph{2025 {IEEE} International Parallel and Distributed
+  Processing Symposium Workshops ({IPDPSW})}, pages 45--54. IEEE, 2025.
+\newblock \doi{10.1109/IPDPSW66978.2025.00013}.
+\newblock URL \url{https://arxiv.org/abs/2502.05317}.
+
+\bibitem[{tsotchke}(2026)]{eshkol}
+{tsotchke}.
+\newblock Eshkol: {GPU} acceleration documentation ({Metal}, {CUDA}, and
+  {Ozaki-II} backends).
+\newblock
+  \url{https://github.com/tsotchke/eshkol/blob/master/docs/breakdown/GPU_ACCELERATION.md},
+  2026.
+\newblock Software documentation (v1.1-accelerate and later), accessed 2026-12.
+
+\bibitem[Turner(2024)]{metalfloat64}
+Philip Turner.
+\newblock {metal-float64}: Emulating double-precision arithmetic on {Apple}
+  {GPUs}.
+\newblock \url{https://github.com/philipturner/metal-float64}, 2024.
+\newblock Software (archived August 2024).
+
+\bibitem[Swirydowicz et~al.(2026)Swirydowicz, Malaya, Wolfe, Bauman, Ghysels,
+  and Belof]{swirydowicz2026limits}
+Katarzyna Swirydowicz, Nicholas Malaya, Noah Wolfe, Paul Bauman, Pieter
+  Ghysels, and Jonathan Belof.
+\newblock {FP64} performance and the limits of {Ozaki} emulation on {HPC}
+  systems.
+\newblock arXiv:2611.13332, 2026.
+\newblock URL \url{https://arxiv.org/abs/2611.13332}.
+
+\end{thebibliography}

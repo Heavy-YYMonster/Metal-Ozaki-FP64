@@ -1,0 +1,654 @@
+% refs.bib -- Bibliography for the Metal-Ozaki-FP64 arXiv preprint
+
+% ---------------------------------------------------------------- Ozaki line
+@article{ozaki2012,
+  author  = {Ozaki, Katsuhisa and Ogita, Takeshi and Oishi, Shin'ichi and Rump, Siegfried M.},
+  title   = {Error-free transformations of matrix multiplication by using fast routines of matrix multiplication and its applications},
+  journal = {Numerical Algorithms},
+  volume  = {59},
+  number  = {1},
+  pages   = {95--118},
+  year    = {2012},
+  doi     = {10.1007/s11075-011-9478-1}
+}
+
+@inproceedings{mukunoki2020,
+  author    = {Mukunoki, Daichi and Ozaki, Katsuhisa and Ogita, Takeshi and Imamura, Toshiyuki},
+  title     = {{DGEMM} Using {Tensor Cores}, and Its Accurate and Reproducible Versions},
+  booktitle = {High Performance Computing (ISC High Performance 2020)},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {12151},
+  pages     = {230--248},
+  publisher = {Springer},
+  year      = {2020},
+  doi       = {10.1007/978-3-030-50743-5_12}
+}
+
+@article{ootomo2022,
+  author  = {Ootomo, Hiroyuki and Yokota, Rio},
+  title   = {Recovering single precision accuracy from {Tensor Cores} while surpassing the {FP32} theoretical peak performance},
+  journal = {The International Journal of High Performance Computing Applications},
+  volume  = {36},
+  number  = {4},
+  pages   = {475--491},
+  year    = {2022},
+  doi     = {10.1177/10943420221090256}
+}
+
+@article{ootomo2024,
+  author  = {Ootomo, Hiroyuki and Ozaki, Katsuhisa and Yokota, Rio},
+  title   = {{DGEMM} on integer matrix multiplication unit},
+  journal = {The International Journal of High Performance Computing Applications},
+  volume  = {38},
+  number  = {4},
+  pages   = {297--313},
+  year    = {2024},
+  doi     = {10.1177/10943420241239588},
+  url     = {https://arxiv.org/abs/2306.11975}
+}
+
+@article{uchino2025ijhpca,
+  author  = {Uchino, Yuki and Ozaki, Katsuhisa and Imamura, Toshiyuki},
+  title   = {Performance enhancement of the {Ozaki} Scheme on integer matrix multiplication unit},
+  journal = {The International Journal of High Performance Computing Applications},
+  volume  = {39},
+  number  = {3},
+  pages   = {462--476},
+  year    = {2025},
+  doi     = {10.1177/10943420241313064}
+}
+
+@article{ozaki2026ozaki2,
+  author  = {Ozaki, Katsuhisa and Uchino, Yuki and Imamura, Toshiyuki},
+  title   = {{Ozaki} scheme {II}: A {GEMM}-oriented emulation of floating-point matrix multiplication using an integer modular technique},
+  journal = {The International Journal of High Performance Computing Applications},
+  year    = {2026},
+  doi     = {10.1177/10943420261467787},
+  note    = {Online first},
+  url     = {https://arxiv.org/abs/2504.08009}
+}
+
+@inproceedings{uchino2025sc,
+  author    = {Uchino, Yuki and Ozaki, Katsuhisa and Imamura, Toshiyuki},
+  title     = {High-Performance and Power-Efficient Emulation of Matrix Multiplication using {INT8} Matrix Engines},
+  booktitle = {Proceedings of the SC '25 Workshops of the International Conference for High Performance Computing, Networking, Storage and Analysis},
+  pages     = {1824--1831},
+  publisher = {ACM},
+  year      = {2025},
+  doi       = {10.1145/3731599.3767539},
+  url       = {https://arxiv.org/abs/2508.03984}
+}
+
+@inproceedings{uchino2026zgemm,
+  author    = {Uchino, Yuki and Ma, Qianxiang and Imamura, Toshiyuki and Ozaki, Katsuhisa and Gutsche, Patrick Lars},
+  title     = {Emulation of Complex Matrix Multiplication based on the {Chinese Remainder Theorem}},
+  booktitle = {{ISC High Performance} 2026 Research Paper Proceedings},
+  pages     = {1--12},
+  publisher = {IEEE},
+  year      = {2026},
+  doi       = {10.23919/ISC.2026.11520500},
+  url       = {https://arxiv.org/abs/2512.08321}
+}
+
+@misc{uchino2026fp8,
+  author        = {Uchino, Yuki and Ozaki, Katsuhisa and Imamura, Toshiyuki},
+  title         = {Double-Precision Matrix Multiplication Emulation via {Ozaki-II} Scheme with {FP8} Quantization},
+  year          = {2026},
+  eprint        = {2603.10634},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.DC},
+  howpublished  = {arXiv:2603.10634},
+  note          = {SC26 Technical Papers Archive},
+  url           = {https://arxiv.org/abs/2603.10634}
+}
+
+@misc{arc2026,
+  author        = {Rostovskis, Rostislavs and Platonenko, Aleksandrs},
+  title         = {Emulating {DGEMM} and {ZGEMM} with {INT8} Matrix Engines on {Intel Arc} {GPUs}: {Ozaki Scheme II} on the {Xe2} Architecture},
+  year          = {2026},
+  eprint        = {2610.26945},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.MS},
+  howpublished  = {arXiv:2610.26945},
+  url           = {https://arxiv.org/abs/2610.26945}
+}
+
+@misc{kouya2026cpu,
+  author        = {Kouya, Tomonori},
+  title         = {{Ozaki Scheme II} Is Fast on {CPUs} Too: Multiple-Precision Matrix Multiplication on {Intel AMX-INT8} and {Arm SVE2-i8mm}},
+  year          = {2026},
+  eprint        = {2609.27831},
+  archivePrefix = {arXiv},
+  primaryClass  = {math.NA},
+  howpublished  = {arXiv:2609.27831},
+  url           = {https://arxiv.org/abs/2609.27831}
+}
+
+@misc{gemmul8,
+  author       = {{RIKEN R-CCS}},
+  title        = {{GEMMul8}: {GEMM} emulation using {INT8}/{FP8} matrix engines based on {Ozaki Scheme II}},
+  year         = {2025},
+  howpublished = {\url{https://github.com/RIKEN-RCCS/GEMMul8}},
+  note         = {Software (CUDA and HIP)}
+}
+
+@misc{ozimmu,
+  author       = {Ootomo, Hiroyuki},
+  title        = {{ozIMMU}: {DGEMM} on {Int8} {Tensor Core}},
+  howpublished = {\url{https://github.com/enp1s0/ozIMMU}},
+  note         = {Software}
+}
+
+@misc{cublasemu,
+  author       = {{NVIDIA}},
+  title        = {{cuBLAS} Library User Guide: Floating-Point Emulation},
+  year         = {2026},
+  howpublished = {\url{https://docs.nvidia.com/cuda/cublas/}},
+  note         = {CUDA Toolkit 13.x documentation (FP64 emulation introduced in 13.0 Update 2; Ozaki-II added in 13.4)}
+}
+
+@misc{kawakami2026fast,
+  author        = {Kawakami, Shota and Takahashi, Daisuke},
+  title         = {Improved Scaling for Fast Mode of {Ozaki Scheme II}},
+  year          = {2026},
+  eprint        = {2606.29129},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.MS},
+  howpublished  = {arXiv:2606.29129},
+  url           = {https://arxiv.org/abs/2606.29129}
+}
+
+@inproceedings{mukunoki2025dgemm,
+  author    = {Mukunoki, Daichi},
+  title     = {{DGEMM} using {FP64} Arithmetic Emulation and {FP8} {Tensor Cores} with {Ozaki} Scheme},
+  booktitle = {Proceedings of the Supercomputing Asia and International Conference on High Performance Computing in Asia Pacific Region Workshops ({SCA/HPCAsiaWS} '26)},
+  pages     = {303--311},
+  publisher = {ACM},
+  year      = {2026},
+  doi       = {10.1145/3784828.3785017},
+  url       = {https://arxiv.org/abs/2508.00441}
+}
+
+% ---------------------------------------------------------------- surveys
+@article{abdelfattah2021,
+  author  = {Abdelfattah, Ahmad and Anzt, Hartwig and Boman, Erik G. and Carson, Erin and Cojean, Terry and Dongarra, Jack and Fox, Alyson and Gates, Mark and Higham, Nicholas J. and Li, Xiaoye S. and Loe, Jennifer and Luszczek, Piotr and Pranesh, Srikara and Rajamanickam, Siva and Ribizel, Tobias and Smith, Barry F. and Swirydowicz, Kasia and Thomas, Stephen and Tomov, Stanimire and Tsai, Yaohung M. and Yang, Ulrike Meier},
+  title   = {A survey of numerical linear algebra methods utilizing mixed-precision arithmetic},
+  journal = {The International Journal of High Performance Computing Applications},
+  volume  = {35},
+  number  = {4},
+  pages   = {344--369},
+  year    = {2021},
+  doi     = {10.1177/10943420211003313}
+}
+
+@article{higham2022,
+  author  = {Higham, Nicholas J. and Mary, Theo},
+  title   = {Mixed precision algorithms in numerical linear algebra},
+  journal = {Acta Numerica},
+  volume  = {31},
+  pages   = {347--414},
+  year    = {2022},
+  doi     = {10.1017/S0962492922000022}
+}
+
+% ---------------------------------------------------------------- Apple silicon
+@inproceedings{hubner2025apple,
+  author    = {H{\"u}bner, Paul and Hu, Andong and Peng, Ivy and Markidis, Stefano},
+  title     = {{Apple vs. Oranges}: Evaluating the {Apple Silicon M-Series} {SoCs} for {HPC} Performance and Efficiency},
+  booktitle = {2025 {IEEE} International Parallel and Distributed Processing Symposium Workshops ({IPDPSW})},
+  pages     = {45--54},
+  publisher = {IEEE},
+  year      = {2025},
+  doi       = {10.1109/IPDPSW66978.2025.00013},
+  url       = {https://arxiv.org/abs/2502.05317}
+}
+
+@inproceedings{kenyon2022apple,
+  author    = {Kenyon, Connor and Capano, Collin D.},
+  title     = {{Apple Silicon} Performance in Scientific Computing},
+  booktitle = {2022 {IEEE} High Performance Extreme Computing Conference ({HPEC})},
+  pages     = {1--10},
+  publisher = {IEEE},
+  year      = {2022},
+  doi       = {10.1109/HPEC55821.2022.9926315},
+  url       = {https://arxiv.org/abs/2211.00720}
+}
+
+@manual{arm2022sme,
+  author = {{Arm Ltd.}},
+  title  = {{Arm} Architecture Reference Manual Supplement: The {Scalable Matrix Extension (SME)}, for {Armv9-A}},
+  month  = feb,
+  year   = {2022},
+  note   = {DDI 0616, Issue A.a}
+}
+
+@inproceedings{remke2024sme,
+  author    = {Remke, Stefan and Breuer, Alexander},
+  title     = {Hello {SME}! {Generating} Fast Matrix Multiplication Kernels Using the {Scalable Matrix Extension}},
+  booktitle = {SC24-W: Workshops of the International Conference for High Performance Computing, Networking, Storage and Analysis},
+  pages     = {1443--1454},
+  publisher = {IEEE},
+  year      = {2024},
+  doi       = {10.1109/SCW63240.2024.00185},
+  url       = {https://arxiv.org/abs/2409.18779}
+}
+
+@inproceedings{deng2026sme,
+  author    = {Deng, Chencheng and Yang, Weiling and Fang, Jianbin and Dong, Dezun},
+  title     = {Demystifying {ARM SME} to Optimize General Matrix Multiplications},
+  booktitle = {2026 {IEEE} International Parallel and Distributed Processing Symposium ({IPDPS})},
+  pages     = {1233--1245},
+  publisher = {IEEE},
+  year      = {2026},
+  doi       = {10.1109/IPDPS65963.2026.00102},
+  url       = {https://arxiv.org/abs/2512.21473}
+}
+
+@misc{kang2026mxfp4,
+  author        = {Kang, Shinyoung and Ahn, Junhyung and Kim, Yujun and Park, Jungho},
+  title         = {Integer-Exact Microscaling: Running {MXFP4} Language Models on {INT8} Matrix Units},
+  year          = {2026},
+  eprint        = {2611.00486},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.LG},
+  howpublished  = {arXiv:2611.00486},
+  url           = {https://arxiv.org/abs/2611.00486}
+}
+
+@misc{metalfloat64,
+  author       = {Turner, Philip},
+  title        = {{metal-float64}: Emulating double-precision arithmetic on {Apple} {GPUs}},
+  year         = {2024},
+  howpublished = {\url{https://github.com/philipturner/metal-float64}},
+  note         = {Software (archived August 2024)}
+}
+
+@misc{eshkol,
+  author       = {{tsotchke}},
+  title        = {Eshkol: {GPU} Acceleration Documentation ({Metal}, {CUDA}, and {Ozaki-II} Backends)},
+  year         = {2026},
+  howpublished = {\url{https://github.com/tsotchke/eshkol/blob/master/docs/breakdown/GPU_ACCELERATION.md}},
+  note         = {Software documentation (v1.1-accelerate and later), accessed 2026-12}
+}
+
+@misc{tzakharko,
+  author       = {Zakharko, Taras},
+  title        = {Investigating the {GPU} {Neural Accelerators} on {Apple} {A19}/{M5}},
+  year         = {2025},
+  howpublished = {\url{https://tzakharko.github.io/apple-neural-accelerators-benchmark/}},
+  note         = {Online benchmark report, accessed 2026-12}
+}
+
+@misc{mlx1905,
+  author       = {{MLX Contributors}},
+  title        = {Feature Request: Software emulation of {mlx.float64} on {GPU} ({MLX} issue \#1905)},
+  year         = {2025},
+  howpublished = {\url{https://github.com/ml-explore/mlx/issues/1905}},
+  note         = {GitHub issue (opened February 2025, closed December 2025)}
+}
+
+% ---------------------------------------------------------------- physics / NEGF
+@article{zhang2025floquet,
+  author  = {Zhang, Huanyu and Takasan, Kazuaki and Tsuji, Naoto},
+  title   = {Nonequilibrium hysteretic phase transitions in periodically light-driven superconductors},
+  journal = {Physical Review B},
+  volume  = {112},
+  number  = {22},
+  pages   = {L220503},
+  year    = {2025},
+  doi     = {10.1103/m6f9-w9nz},
+  url     = {https://arxiv.org/abs/2503.10146}
+}
+
+@article{aoki2014rmp,
+  author  = {Aoki, Hideo and Tsuji, Naoto and Eckstein, Martin and Kollar, Marcus and Oka, Takashi and Werner, Philipp},
+  title   = {Nonequilibrium dynamical mean-field theory and its applications},
+  journal = {Reviews of Modern Physics},
+  volume  = {86},
+  number  = {2},
+  pages   = {779--837},
+  year    = {2014},
+  doi     = {10.1103/RevModPhys.86.779}
+}
+
+@book{stefanucci2013,
+  author    = {Stefanucci, Gianluca and van Leeuwen, Robert},
+  title     = {Nonequilibrium Many-Body Theory of Quantum Systems: A Modern Introduction},
+  publisher = {Cambridge University Press},
+  year      = {2013},
+  isbn      = {978-0-521-76617-3},
+  doi       = {10.1017/CBO9781139023979}
+}
+
+@article{schuler2020nessi,
+  author  = {Sch{\"u}ler, Michael and Gole{\v{z}}, Denis and Murakami, Yuta and Bittner, Nikolaj and Herrmann, Andreas and Strand, Hugo U. R. and Werner, Philipp and Eckstein, Martin},
+  title   = {{NESSi}: The {Non-Equilibrium Systems Simulation} package},
+  journal = {Computer Physics Communications},
+  volume  = {257},
+  pages   = {107484},
+  year    = {2020},
+  doi     = {10.1016/j.cpc.2020.107484}
+}
+
+@article{kunzel2026nessi2,
+  author  = {K{\"u}nzel, Fabian and Sch{\"u}ler, Michael and Gole{\v{z}}, Denis and Murakami, Yuta and Ray, Sujay and Stahl, Christopher and Li, Jiajun and Strand, Hugo U. R. and Werner, Philipp and Eckstein, Martin},
+  title   = {{NESSi} 2.0: The {Non-Equilibrium Systems Simulation} package version 2.0},
+  journal = {Computer Physics Communications},
+  volume  = {330},
+  pages   = {110456},
+  year    = {2027},
+  doi     = {10.1016/j.cpc.2026.110456},
+  url     = {https://arxiv.org/abs/2605.02606}
+}
+
+% ---------------------------------------------------------------- FastMM & rings
+@article{strassen1969,
+  author  = {Strassen, Volker},
+  title   = {Gaussian elimination is not optimal},
+  journal = {Numerische Mathematik},
+  volume  = {13},
+  number  = {4},
+  pages   = {354--356},
+  year    = {1969},
+  doi     = {10.1007/BF02165411}
+}
+
+@article{winograd1971,
+  author  = {Winograd, Shmuel},
+  title   = {On multiplication of $2\times 2$ matrices},
+  journal = {Linear Algebra and its Applications},
+  volume  = {4},
+  number  = {4},
+  pages   = {381--388},
+  year    = {1971},
+  doi     = {10.1016/0024-3795(71)90009-7}
+}
+
+@article{smirnov2013,
+  author  = {Smirnov, A. V.},
+  title   = {The bilinear complexity and practical algorithms for matrix multiplication},
+  journal = {Computational Mathematics and Mathematical Physics},
+  volume  = {53},
+  number  = {12},
+  pages   = {1781--1795},
+  year    = {2013},
+  doi     = {10.1134/S0965542513120129}
+}
+
+@article{dumas2008fflas,
+  author  = {Dumas, Jean-Guillaume and Giorgi, Pascal and Pernet, Cl{\'e}ment},
+  title   = {Dense linear algebra over word-size prime fields: the {FFLAS} and {FFPACK} packages},
+  journal = {ACM Transactions on Mathematical Software},
+  volume  = {35},
+  number  = {3},
+  pages   = {19:1--19:42},
+  year    = {2008},
+  doi     = {10.1145/1391989.1391992}
+}
+
+@article{higham1990fast,
+  author  = {Higham, Nicholas J.},
+  title   = {Exploiting Fast Matrix Multiplication Within the Level 3 {BLAS}},
+  journal = {ACM Transactions on Mathematical Software},
+  volume  = {16},
+  number  = {4},
+  pages   = {352--368},
+  year    = {1990},
+  doi     = {10.1145/98267.98290}
+}
+
+% ---------------------------------------------------------------- Mixed-precision IR & HPL-MxP
+@article{buttari2007ir,
+  author  = {Buttari, Alfredo and Dongarra, Jack and Langou, Julie and Langou, Julien and Luszczek, Piotr and Kurzak, Jakub},
+  title   = {Mixed Precision Iterative Refinement Techniques for the Solution of Dense Linear Systems},
+  journal = {The International Journal of High Performance Computing Applications},
+  volume  = {21},
+  number  = {4},
+  pages   = {457--466},
+  year    = {2007},
+  doi     = {10.1177/1094342007084026}
+}
+
+@article{carson2018gmres,
+  author  = {Carson, Erin and Higham, Nicholas J.},
+  title   = {Accelerating the solution of linear systems by iterative refinement in three precisions},
+  journal = {SIAM Journal on Scientific Computing},
+  volume  = {40},
+  number  = {2},
+  pages   = {A817--A847},
+  year    = {2018},
+  doi     = {10.1137/17M1140819}
+}
+
+@inproceedings{haidar2018hplmxp,
+  author    = {Haidar, Azzam and Tomov, Stanimire and Dongarra, Jack and Higham, Nicholas J.},
+  title     = {Harnessing {GPU} {Tensor Cores} for fast {FP16} arithmetic to speed up mixed-precision iterative refinement solvers},
+  booktitle = {Proceedings of the International Conference for High Performance Computing, Networking, Storage, and Analysis ({SC '18})},
+  pages     = {603--613},
+  publisher = {IEEE},
+  year      = {2018},
+  doi       = {10.1109/SC.2018.00050}
+}
+
+@article{higham2021spd,
+  author  = {Higham, Nicholas J. and Pranesh, Srikara},
+  title   = {Exploiting Lower Precision Arithmetic in Solving Symmetric Positive Definite Linear Systems and Least Squares Problems},
+  journal = {SIAM Journal on Scientific Computing},
+  volume  = {43},
+  number  = {1},
+  pages   = {A258--A277},
+  year    = {2021},
+  doi     = {10.1137/19M1298263}
+}
+
+% ---------------------------------------------------------------- 2025--2026 Ozaki-II solvers & TME theory
+@inproceedings{luszczek2025hpl,
+  author    = {Luszczek, Piotr and Gadepally, Vijay and Anderson, LaToya and Arcand, William and Bestor, David and Bergeron, William and Bonn, Alex and Burrill, Daniel J. and Byun, Chansup and Houle, Michael and Hubbell, Matthew and Jananthan, Hayden and Jones, Michael and Michaleas, Peter and Morales, Guillermo and Mullen, Julia and Prout, Andrew and Reuther, Albert and Rosa, Antonio and Yee, Charles and Kepner, Jeremy},
+  title     = {Performance and numerical aspects of decompositional factorizations with {FP64} floating-point emulation in {INT8}},
+  booktitle = {2025 {IEEE} High Performance Extreme Computing Conference ({HPEC})},
+  pages     = {1--7},
+  publisher = {IEEE},
+  year      = {2025},
+  doi       = {10.1109/HPEC67600.2025.11196192},
+  url       = {https://arxiv.org/abs/2509.23565}
+}
+
+@misc{matsuoka2026tme1,
+  author        = {Matsuoka, Satoshi},
+  title         = {{FP8} is All You Need (Part~1): Debunking Hardware {FP64} as the {HPC} Holy Grail --- A {Tensor--Memory Equilibrium} Model, Implementation Strategy, and Potential Hardware Co-Design for {Ozaki Scheme II} on Memory-Bound Workloads in the Post-{FP64} Era},
+  year          = {2026},
+  eprint        = {2606.06510},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.AR},
+  howpublished  = {arXiv:2606.06510},
+  url           = {https://arxiv.org/abs/2606.06510}
+}
+
+@misc{matsuoka2026tme2,
+  author        = {Matsuoka, Satoshi},
+  title         = {{FP8} is All You Need (Part~2): Full-{FP64} {3-D FFT} on {FP8}-Generation {Tensor Cores} --- The Integer-Epilogue Wall and the Minimal Hardware That Would Remove It},
+  year          = {2026},
+  eprint        = {2606.23698},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.MS},
+  howpublished  = {arXiv:2606.23698},
+  url           = {https://arxiv.org/abs/2606.23698}
+}
+
+@misc{matsuoka2026tme3,
+  author        = {Matsuoka, Satoshi},
+  title         = {{Ozaki 2.5}: Engineering the Deconstruction Path of {FP64}-Emulated Dense Matrix Multiplication on {FP8} {Tensor Cores}},
+  year          = {2026},
+  eprint        = {2609.09095},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.MS},
+  howpublished  = {arXiv:2609.09095},
+  url           = {https://arxiv.org/abs/2609.09095}
+}
+
+@misc{bayraktar2026fourth,
+  author        = {Bayraktar, Harun and Gunnels, John A. and Caday, Peter},
+  title         = {The Missing Fourth Term for the Emulation {Tensor Memory Equilibrium} ({TME}) Model: The Residue Deconstruction Cost},
+  year          = {2026},
+  eprint        = {2610.10924},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.AR},
+  howpublished  = {arXiv:2610.10924},
+  url           = {https://arxiv.org/abs/2610.10924}
+}
+
+@misc{kouya2026lu,
+  author        = {Kouya, Tomonori},
+  title         = {Accelerating Multiple-Precision {LU} Decomposition with {Ozaki Scheme II}},
+  year          = {2026},
+  eprint        = {2609.29554},
+  archivePrefix = {arXiv},
+  primaryClass  = {math.NA},
+  howpublished  = {arXiv:2609.29554},
+  url           = {https://arxiv.org/abs/2609.29554}
+}
+
+@misc{swirydowicz2026limits,
+  author        = {Swirydowicz, Katarzyna and Malaya, Nicholas and Wolfe, Noah and Bauman, Paul and Ghysels, Pieter and Belof, Jonathan},
+  title         = {{FP64} Performance and the Limits of {Ozaki} Emulation on {HPC} Systems},
+  year          = {2026},
+  eprint        = {2611.13332},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.DC},
+  howpublished  = {arXiv:2611.13332},
+  url           = {https://arxiv.org/abs/2611.13332}
+}
+
+% ---------------------------------------------------------------- Metal, 2M, and hybrid solvers
+@misc{applempp2026,
+  author       = {{Apple Inc.}},
+  title        = {{Metal Performance Primitives Programming Guide}},
+  year         = {2026},
+  howpublished = {\url{https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf}},
+  note         = {Version 1, March 2026}
+}
+
+@article{caday2026twom,
+  author  = {Caday, Peter},
+  title   = {The {2M} Multiplication Algorithm for Complex Matrices},
+  journal = {ACM Transactions on Mathematical Software},
+  year    = {2026},
+  doi     = {10.1145/3859285},
+  note    = {Online first},
+  url     = {https://arxiv.org/abs/2609.05419}
+}
+
+@article{magma2020templates,
+  author  = {Al Farhan, Mohammed and Abdelfattah, Ahmad and Tomov, Stanimire and Gates, Mark and Sukkari, Dalal and Haidar, Azzam and Rosenberg, Robert and Dongarra, Jack},
+  title   = {{MAGMA} templates for scalable linear algebra on emerging architectures},
+  journal = {The International Journal of High Performance Computing Applications},
+  volume  = {34},
+  number  = {6},
+  pages   = {645--658},
+  year    = {2020},
+  doi     = {10.1177/1094342020938421}
+}
+
+@article{tomov2010hybrid,
+  author  = {Tomov, Stanimire and Dongarra, Jack and Baboulin, Marc},
+  title   = {Towards Dense Linear Algebra for Hybrid {GPU} Accelerated Manycore Systems},
+  journal = {Parallel Computing},
+  volume  = {36},
+  number  = {5--6},
+  pages   = {232--240},
+  year    = {2010},
+  doi     = {10.1016/j.parco.2009.12.005}
+}
+
+@article{dongarra2026hplmxp,
+  author  = {Dongarra, Jack and Luszczek, Piotr},
+  title   = {{HPL-MxP} benchmark: Mixed-precision algorithms, iterative refinement, and scalable data generation},
+  journal = {The International Journal of High Performance Computing Applications},
+  volume  = {40},
+  number  = {1},
+  pages   = {52--62},
+  year    = {2026},
+  doi     = {10.1177/10943420251382476},
+  url     = {https://arxiv.org/abs/2509.19618}
+}
+
+@inproceedings{schwarz2026accuracy,
+  author    = {Schwarz, Angelika and Anders, Anton and Brower, Cole and Bayraktar, Harun and Gunnels, John and Clark, Kate and Xu, RuQing G. and Rodriguez, Samuel and Cayrols, Sebastien and Tabaszewski, Pawe{\l} and Podlozhnyuk, Victor},
+  title     = {Guaranteed {DGEMM} accuracy while using reduced precision {Tensor Cores} through extensions of the {Ozaki} scheme},
+  booktitle = {Proceedings of the Supercomputing Asia and International Conference on High Performance Computing in Asia Pacific Region ({SCA/HPCAsia} '26)},
+  pages     = {91--101},
+  publisher = {ACM},
+  year      = {2026},
+  doi       = {10.1145/3773656.3773670},
+  url       = {https://arxiv.org/abs/2511.13778}
+}
+
+@misc{mlxdtypes,
+  author       = {{MLX Contributors}},
+  title        = {{MLX} Documentation: Data Types},
+  year         = {2026},
+  howpublished = {\url{https://ml-explore.github.io/mlx/build/html/python/data_types.html}},
+  note         = {Accessed December 2026}
+}
+
+@misc{xnu_tsd,
+  author       = {{Apple Inc.}},
+  title        = {{XNU} Source: \texttt{libsyscall/os/tsd.h}},
+  year         = {2024},
+  howpublished = {\url{https://github.com/apple-oss-distributions/xnu}},
+  note         = {xnu-10002.1.13 and later, accessed December 2026}
+}
+
+@misc{appleqos,
+  author       = {{Apple Inc.}},
+  title        = {{Energy Efficiency Guide for Mac Apps}: Prioritize Work at the Task Level},
+  year         = {2016},
+  howpublished = {Apple Developer Documentation Archive, \url{https://developer.apple.com/library/archive/documentation/Performance/Conceptual/power_efficiency_guidelines_osx/PrioritizeWorkAtTheTaskLevel.html}}
+}
+
+% ---------------------------------------------------------------- benchmarks and BLAS
+@article{mccalpin1995stream,
+  author  = {McCalpin, John D.},
+  title   = {Memory Bandwidth and Machine Balance in Current High Performance Computers},
+  journal = {IEEE Computer Society Technical Committee on Computer Architecture (TCCA) Newsletter},
+  pages   = {19--25},
+  month   = dec,
+  year    = {1995}
+}
+
+@misc{petitet2018hpl,
+  author       = {Petitet, Antoine and Whaley, R. Clint and Dongarra, Jack and Cleary, Andy},
+  title        = {{HPL} -- A Portable Implementation of the High-Performance {Linpack} Benchmark for Distributed-Memory Computers},
+  year         = {2018},
+  howpublished = {\url{https://www.netlib.org/benchmark/hpl/}},
+  note         = {Version 2.3}
+}
+
+@inproceedings{xianyi2012openblas,
+  author    = {Zhang, Xianyi and Wang, Qian and Zhang, Yunquan},
+  title     = {Model-driven Level 3 {BLAS} Performance Optimization on {Loongson 3A} Processor},
+  booktitle = {2012 {IEEE} 18th International Conference on Parallel and Distributed Systems ({ICPADS})},
+  pages     = {684--691},
+  publisher = {IEEE},
+  year      = {2012},
+  doi       = {10.1109/ICPADS.2012.97}
+}
+
+@article{goto2008anatomy,
+  author  = {Goto, Kazushige and van de Geijn, Robert A.},
+  title   = {Anatomy of High-Performance Matrix Multiplication},
+  journal = {ACM Transactions on Mathematical Software},
+  volume  = {34},
+  number  = {3},
+  pages   = {12:1--12:25},
+  year    = {2008},
+  doi     = {10.1145/1356052.1356053}
+}
+
+@misc{zhang2026sme,
+  author       = {Zhang, Huanyu},
+  title        = {Cluster-Shared {SME} on {Apple M5 Pro}: Concurrency, Thread Placement, and Placement-Aware Claiming},
+  year         = {2026},
+  howpublished = {\url{https://github.com/Heavy-YYMonster/Apple-M5-SME-Research}},
+  note         = {Manuscript under review}
+}

@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 662" width="1240" height="662">
+  <rect x="0" y="0" width="1240" height="662" rx="14" fill="#FFFFFF"/>
+  <rect x="1" y="1" width="1238" height="660" rx="14" fill="none" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="620.00" y="33.00" text-anchor="middle" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#0F172A">Metal-Ozaki-FP64 vs. CPU Baselines — Apple M5 Pro (64 GiB)</text>
+  <text x="620.00" y="53.00" text-anchor="middle" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#475569">IEEE-754 FP64 (s=16: 0 ULP uniform, ≤1 ULP φ≤0.5 at 4K · 0 bit diffs FastMM · η ≤ 4.7×10⁻³ Solvers) · Zero Static Accelerate.framework Linkage</text>
+  <rect x="92" y="66" width="1056" height="27" rx="13.5" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <rect x="118.0" y="73.5" width="12" height="12" rx="3" fill="#94A3B8"/>
+  <text x="136.00" y="83.30" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">Apple Accelerate ($NEWLAPACK)</text>
+  <rect x="348.0" y="73.5" width="12" height="12" rx="3" fill="#64748B"/>
+  <text x="366.00" y="83.30" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">OpenBLAS 18T (VORTEX)</text>
+  <rect x="534.0" y="73.5" width="12" height="12" rx="3" fill="#E69F00"/>
+  <text x="552.00" y="83.30" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">Ours CPU (3 SME + 15 NEON)</text>
+  <rect x="748.0" y="73.5" width="12" height="12" rx="3" fill="#0072B2"/>
+  <text x="766.00" y="83.30" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">Metal Ozaki-II / Stage 1 GPU</text>
+  <rect x="960.0" y="73.5" width="12" height="12" rx="3" fill="#009E73"/>
+  <text x="978.00" y="83.30" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">Lossless FastMM (0 bit diffs)</text>
+
+  <!-- Panel (a) Left: FP64 GEMM Throughput -->
+  <text x="404.00" y="118.00" text-anchor="middle" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="700" fill="#1E293B">(a) FP64 Matrix Multiplication (Effective TFLOP/s · Higher is Better)</text>
+  <rect x="198.0" y="132.0" width="412.0" height="324.0" rx="4" fill="#FAFCFF" stroke="#CBD5E1" stroke-width="1"/>
+  <line x1="198.00" y1="132.0" x2="198.00" y2="456.0" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="198.00" y="472.00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#475569">0</text>
+  <line x1="282.00" y1="132.0" x2="282.00" y2="456.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="282.00" y="472.00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#475569">2</text>
+  <line x1="366.00" y1="132.0" x2="366.00" y2="456.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="366.00" y="472.00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#475569">4</text>
+  <line x1="450.00" y1="132.0" x2="450.00" y2="456.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="450.00" y="472.00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#475569">6</text>
+  <line x1="534.00" y1="132.0" x2="534.00" y2="456.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="534.00" y="472.00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#475569">8</text>
+  <text x="404.00" y="491.00" text-anchor="middle" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.6" font-weight="600" fill="#334155">Effective FP64 Throughput [TF = TFLOP/s]</text>
+  <text x="188.00" y="158.60" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="600" fill="#0F172A">Accelerate 8K</text>
+  <rect x="198.0" y="146.50" width="21.76" height="17.0" rx="2.5" fill="#94A3B8"/>
+  <text x="226.76" y="158.60" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.4" font-weight="500" fill="#64748B" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">0.52 TF</text>
+  <text x="188.00" y="188.60" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="600" fill="#0F172A">OpenBLAS 18T 8K</text>
+  <rect x="198.0" y="176.50" width="34.63" height="17.0" rx="2.5" fill="#64748B"/>
+  <text x="239.63" y="188.60" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.4" font-weight="500" fill="#475569" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">0.82 TF</text>
+  <text x="188.00" y="218.60" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="600" fill="#0F172A">Ours SME+NEON 8K</text>
+  <rect x="198.0" y="206.50" width="54.09" height="17.0" rx="2.5" fill="#E69F00"/>
+  <text x="259.09" y="218.60" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.4" font-weight="700" fill="#B45309" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">1.29 TF (2.5× Accel)</text>
+  <text x="188.00" y="248.60" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#475569">CPU FP64 Ceiling</text>
+  <rect x="198.0" y="236.50" width="70.56" height="17.0" rx="2.5" fill="#E2E8F0" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,2.5"/>
+  <text x="275.56" y="248.60" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.4" font-weight="600" fill="#475569" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">1.68 TF (modeled)</text>
+  <line x1="28.0" y1="266.0" x2="610.0" y2="266.0" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4,3"/>
+  <text x="188.00" y="292.70" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#0F172A">Ozaki-II 8K (s=16)</text>
+  <rect x="198.0" y="279.50" width="150.14" height="19.0" rx="3" fill="#0072B2"/>
+  <text x="355.14" y="292.60" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.4" font-weight="700" fill="#0072B2" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">3.57 TF (6.9× Accel, 95% bound)</text>
+  <text x="188.00" y="326.70" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#0F172A">FastMM 12K (s=16)</text>
+  <rect x="198.0" y="313.50" width="162.40" height="19.0" rx="3" fill="#009E73"/>
+  <text x="367.40" y="326.60" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.4" font-weight="700" fill="#009E73" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">3.87 TF (Smirnov, 1.15× std)</text>
+  <text x="188.00" y="360.70" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#0F172A">Ozaki-II 8K (s=14)</text>
+  <rect x="198.0" y="347.50" width="170.71" height="19.0" rx="3" fill="#0072B2"/>
+  <text x="375.71" y="360.60" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.4" font-weight="700" fill="#0072B2" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">4.06 TF (7.8× Accel, 94% bound)</text>
+  <text x="188.00" y="394.70" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#0F172A">FastMM 16K (s=14)</text>
+  <rect x="198.0" y="381.50" width="186.18" height="19.0" rx="3" fill="#009E73"/>
+  <text x="391.18" y="394.60" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.4" font-weight="700" fill="#009E73" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">4.43 TF (Winograd, 1.16× std)</text>
+  <text x="188.00" y="428.70" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#0F172A">Complex 2M 8K (s=18)</text>
+  <rect x="198.0" y="415.50" width="260.24" height="19.0" rx="3" fill="#0072B2"/>
+  <text x="465.24" y="428.60" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.4" font-weight="700" fill="#0072B2" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">6.20 TF (92% bound)</text>
+
+  <!-- Panel (b) Right: 16K Dense Solvers -->
+  <text x="936.00" y="118.00" text-anchor="middle" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#1E293B">(b) 16,384 × 16,384 Dense Solvers (1 RHS, 16-Bit Updates + FP64 Residual · Stage 1 AUTO)</text>
+  <rect x="796.0" y="132.0" width="418.0" height="324.0" rx="4" fill="#FAFCFF" stroke="#CBD5E1" stroke-width="1"/>
+  <line x1="796.00" y1="132.0" x2="796.00" y2="456.0" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="796.00" y="472.00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#475569">0</text>
+  <line x1="865.60" y1="132.0" x2="865.60" y2="456.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="865.60" y="472.00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#475569">4</text>
+  <line x1="935.20" y1="132.0" x2="935.20" y2="456.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="935.20" y="472.00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#475569">8</text>
+  <line x1="1004.80" y1="132.0" x2="1004.80" y2="456.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="1004.80" y="472.00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#475569">12</text>
+  <line x1="1074.40" y1="132.0" x2="1074.40" y2="456.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="1074.40" y="472.00" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#475569">16</text>
+  <text x="1005.00" y="491.00" text-anchor="middle" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="600" fill="#334155">Effective FP64 Throughput [TF = TFLOP/s] · blk = nb=512 blocked Accel.</text>
+  <text x="786.00" y="169.00" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">Real LU (DGESV)</text>
+  <text x="786.00" y="184.00" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#64748B">16K · Stage 1 AUTO/FP16</text>
+  <rect x="796.0" y="145.00" width="8.06" height="12" rx="2" fill="#94A3B8"/>
+  <text x="810.06" y="154.40" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="500" fill="#64748B" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">0.46 TF (blk)</text>
+  <rect x="796.0" y="162.00" width="14.87" height="13" rx="2.5" fill="#E69F00"/>
+  <text x="816.87" y="172.00" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="600" fill="#B45309" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">0.85 TF</text>
+  <rect x="796.0" y="180.00" width="159.03" height="17" rx="3" fill="#0072B2"/>
+  <text x="961.53" y="192.20" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.6" font-weight="700" fill="#0072B2" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">9.14 TF (19.7× blk)</text>
+  <line x1="636.0" y1="213.00" x2="1214.0" y2="213.00" stroke="#F1F5F9" stroke-width="1.2"/>
+  <text x="786.00" y="250.00" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">Real Cholesky (DPOSV)</text>
+  <text x="786.00" y="265.00" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#64748B">16K · Stage 1 AUTO/BF16</text>
+  <rect x="796.0" y="226.00" width="8.25" height="12" rx="2" fill="#94A3B8"/>
+  <text x="810.25" y="235.40" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="500" fill="#64748B" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">0.47 TF (blk)</text>
+  <rect x="796.0" y="243.00" width="13.53" height="13" rx="2.5" fill="#E69F00"/>
+  <text x="815.53" y="253.00" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="600" fill="#B45309" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">0.78 TF</text>
+  <rect x="796.0" y="261.00" width="188.95" height="17" rx="3" fill="#0072B2"/>
+  <text x="991.45" y="273.20" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.6" font-weight="700" fill="#0072B2" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">10.86 TF (22.9× blk)</text>
+  <line x1="636.0" y1="294.00" x2="1214.0" y2="294.00" stroke="#F1F5F9" stroke-width="1.2"/>
+  <text x="786.00" y="331.00" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">Complex LU (ZGESV)</text>
+  <text x="786.00" y="346.00" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#64748B">16K · Stage 1 AUTO/FP16</text>
+  <rect x="796.0" y="307.00" width="8.83" height="12" rx="2" fill="#94A3B8"/>
+  <text x="810.83" y="316.40" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="500" fill="#64748B" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">0.51 TF</text>
+  <rect x="796.0" y="324.00" width="21.13" height="13" rx="2.5" fill="#E69F00"/>
+  <text x="823.13" y="334.00" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="600" fill="#B45309" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">1.21 TF</text>
+  <rect x="796.0" y="342.00" width="237.35" height="17" rx="3" fill="#0072B2"/>
+  <text x="1039.85" y="354.20" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.6" font-weight="700" fill="#0072B2" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">13.64 TF (26.9×)</text>
+  <line x1="636.0" y1="375.00" x2="1214.0" y2="375.00" stroke="#F1F5F9" stroke-width="1.2"/>
+  <text x="786.00" y="412.00" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">Complex Cholesky (ZPOSV)</text>
+  <text x="786.00" y="427.00" text-anchor="end" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#64748B">16K · Stage 1 AUTO/FP16</text>
+  <rect x="796.0" y="388.00" width="8.70" height="12" rx="2" fill="#94A3B8"/>
+  <text x="810.70" y="397.40" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="500" fill="#64748B" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">0.50 TF</text>
+  <rect x="796.0" y="405.00" width="17.46" height="13" rx="2.5" fill="#E69F00"/>
+  <text x="819.46" y="415.00" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.3" font-weight="600" fill="#B45309" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">1.00 TF</text>
+  <rect x="796.0" y="423.00" width="281.52" height="17" rx="3" fill="#0072B2"/>
+  <text x="1084.02" y="435.20" text-anchor="start" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="9.6" font-weight="700" fill="#0072B2" paint-order="stroke" stroke="#FAFCFF" stroke-width="3.2" stroke-linejoin="round">16.18 TF (32.4×)</text>
+
+  <!-- Highlight Cards -->
+  <rect x="26.0" y="514.0" width="285.0" height="88.0" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="26.0" y="514.0" width="4" height="88.0" rx="2" fill="#0072B2"/>
+  <text x="40.00" y="534.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="700" fill="#0072B2">Multi-RHS Krylov (16K, 16 RHS)</text>
+  <text x="40.00" y="556.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">2.46× Real LU · 1.99× Real Chol</text>
+  <text x="40.00" y="574.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="500" fill="#334155">1.92× ZLU · 1.18× ZChol (total solve vs scalar IR)</text>
+  <text x="40.00" y="590.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.1" font-weight="400" fill="#64748B">0.595 s LU · 0.350 s Chol · 1.75 s ZLU</text>
+  <rect x="327.0" y="514.0" width="285.0" height="88.0" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="327.0" y="514.0" width="4" height="88.0" rx="2" fill="#009E73"/>
+  <text x="341.00" y="534.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="700" fill="#009E73">32K, 16 RHS Unified Memory</text>
+  <text x="341.00" y="556.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">7.1–9.7 TF · 1.66–9.64 s</text>
+  <text x="341.00" y="574.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="500" fill="#334155">2.94 s LU · 1.66 s Chol · 9.64 s ZLU · 6.29 s ZChol</text>
+  <text x="341.00" y="590.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.1" font-weight="400" fill="#64748B">Zero-copy mmap · info=0 · η ≤ 2.84e-3</text>
+  <rect x="628.0" y="514.0" width="285.0" height="88.0" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="628.0" y="514.0" width="4" height="88.0" rx="2" fill="#B45309"/>
+  <text x="642.00" y="534.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="700" fill="#B45309">Sustained Energy (8192³, 60 s SoC)</text>
+  <text x="642.00" y="556.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">68.8 GFLOP/J at s=16 (3.4× Accel)</text>
+  <text x="642.00" y="574.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="500" fill="#334155">4.4× SME+NEON · 7.1× OpenBLAS</text>
+  <text x="642.00" y="590.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.1" font-weight="400" fill="#64748B">Wall SMC: 35.6 GFLOP/J (60 s full coverage)</text>
+  <rect x="929.0" y="514.0" width="285.0" height="88.0" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="929.0" y="514.0" width="4" height="88.0" rx="2" fill="#0F172A"/>
+  <text x="943.00" y="534.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="700" fill="#0F172A">HPL Energy (s=14) &amp; Balanced</text>
+  <text x="943.00" y="556.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.6" font-weight="700" fill="#0F172A">81.4 GFLOP/J SoC (4.0× Accel)</text>
+  <text x="943.00" y="574.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="500" fill="#334155">Wall SMC: 41.6 GFLOP/J · 100% nominal</text>
+  <text x="943.00" y="590.00" text-anchor="start" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.1" font-weight="400" fill="#64748B">balanced: 90–95% St1 · 14/18 cores · 0 Accel link</text>
+
+  <text x="620.00" y="626.00" text-anchor="middle" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="400" fill="#64748B">Apple M5 Pro (20-core GPU, 18-core CPU, 64 GiB unified LPDDR5X, AC power, nominal thermal). Release paper-v1 (results/m5_pro_v1_release_remeasure.md), 5-round medians (32K: 3 rounds; energy: 60 s window; performance profile).</text>
+  <text x="620.00" y="643.00" text-anchor="middle" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="400" fill="#64748B">INT8 bounds: 60.38/s (real) and 2×60.38/s (complex 2M); CPU FP64 ceiling: 1.68 TF. TF = TFLOP/s, blk = nb=512 blocked Accelerate, St1 = Stage 1 AUTO (η ≤ 4.7×10⁻³ across all four 16K solvers).</text>
+</svg>

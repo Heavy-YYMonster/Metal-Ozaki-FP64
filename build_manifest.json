@@ -1,0 +1,41 @@
+{
+  "csrc_strict": [
+    "csrc/moduli_tables.c",
+    "csrc/fp64_bitops.c",
+    "csrc/ozaki_ref.c",
+    "csrc/ozaki_cpu_neon.c",
+    "csrc/ozaki_accelerate.c",
+    "csrc/ozaki_zgemm_moduli.c",
+    "csrc/sme/ozaki_sme_neon_dgemm.c",
+    "csrc/sme/ozaki_sme_neon_solver.c",
+    "csrc/sme/ozaki_sme_neon_zsolver.c"
+  ],
+  "csrc_rest": [
+    "csrc/metrics.c",
+    "csrc/distributions.c",
+    "csrc/cpu_encode.c"
+  ],
+  "sme_asm": [
+    "csrc/sme/ozaki_sme_gemm.S"
+  ],
+  "metal_objs": [
+    "csrc/metal/ozaki_metal.mm",
+    "csrc/metal/ozaki_metal_scaling.mm",
+    "csrc/metal/ozaki_metal_solver.mm",
+    "csrc/metal/ozaki_metal_zgemm.mm",
+    "csrc/metal/ozaki_metal_zsolver.mm",
+    "csrc/metal/ozaki_metal_mxp.mm",
+    "csrc/metal/ozaki_metal_smirnov.mm",
+    "csrc/metal/ozaki_metal_zmxp.mm"
+  ],
+  "phase678_strict_objs": [
+    "csrc/metal/ozaki_metal_zsolver.mm",
+    "csrc/metal/ozaki_metal_mxp.mm",
+    "csrc/metal/ozaki_metal_smirnov.mm",
+    "csrc/metal/ozaki_metal_zmxp.mm"
+  ],
+  "interpose_sources": [
+    "csrc/interpose/ozaki_interpose_accelerate.c",
+    "csrc/interpose/ozaki_interpose_openblas.c"
+  ]
+}

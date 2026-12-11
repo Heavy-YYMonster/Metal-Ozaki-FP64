@@ -1,0 +1,174 @@
+% Figure 5: Dual-Panel Accuracy Spectrum & Modulus-Margin Tradeoff on Apple M5 Pro
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\sffamily]
+  % ================= PANEL (a): ACCURACY SPECTRUM vs s (4096^3) =================
+  \begin{semilogyaxis}[
+    name=accplot,
+    paper axis,
+    scale only axis, width=62mm, height=36mm,
+    title={\textbf{(a) Accuracy vs.\ Modulus Count ($N = 4096$)}},
+    title style={font=\sffamily\scriptsize, text=navy, yshift=-3pt},
+    xlabel={Number of moduli with INT8 residues ($s$)},
+    xlabel style={at={(axis description cs:0.5,0)}, anchor=north, yshift=-6mm},
+    ylabel={Max scaled entrywise error},
+    xmin=11.6, xmax=26.2, ymin=8e-19, ymax=6e-8,
+    xtick pos=bottom, ytick pos=left,
+    xtick={12,14,16,18,20,22,24},
+    extra x ticks={25.4}, extra x tick labels={Native},
+    extra x tick style={grid=none, tick style={draw=none}},
+    ytick={1e-18,1e-16,1e-14,1e-12,1e-10,1e-8},
+    grid=major, minor tick num=0,
+    tick align=outside, font=\sffamily\scriptsize,
+    legend style={at={(0.98,0.97)}, anchor=north east, draw=rulecol,
+      fill=white, fill opacity=0.92, text opacity=1,
+      font=\sffamily\fontsize{5.8}{6.5}\selectfont,
+      row sep=-0.5pt, inner sep=1.8pt, cells={anchor=west}},
+  ]
+    % Shaded FP64-grade zone below 2^-52
+    \fill[tealtint!75] (axis cs:11.6,8e-19) rectangle (axis cs:26.2,2.220446e-16);
+    \node[anchor=south west, align=left, font=\sffamily\fontsize{5.7}{6.3}\selectfont\bfseries, text=teal]
+      at (axis cs:11.7,2.5e-18) {Below\\$2^{-52}$};
+
+    % Vertical operating-point guides
+    \draw[cerulean!55, densely dashed, line width=0.6pt] (axis cs:14,8e-19) -- (axis cs:14,6e-8);
+    \draw[teal!65, densely dashed, line width=0.6pt] (axis cs:16,8e-19) -- (axis cs:16,6e-8);
+    \node[fill=white, inner sep=0.8pt, font=\sffamily\fontsize{5.5}{6.1}\selectfont\bfseries, text=ceruleandk, anchor=north]
+      at (axis cs:14,3.1e-8) {$s{=}14$};
+    \node[fill=white, inner sep=0.8pt, font=\sffamily\fontsize{5.5}{6.1}\selectfont\bfseries, text=teal, anchor=north]
+      at (axis cs:16,3.1e-8) {$s{=}16$};
+
+    % 2^-52 threshold
+    \addplot[slate, semithick, densely dotted, forget plot] coordinates {
+      (11.6,2.220446e-16) (26.2,2.220446e-16)
+    };
+
+    % Native FP64 DGEMM on the CPU, same 64 sampled entries (hollow markers, separate column)
+    \draw[slate!70, densely dotted, line width=0.5pt] (axis cs:24.7,8e-19) -- (axis cs:24.7,6e-8);
+    \addplot[only marks, crimson, mark=triangle, mark size=2.5pt, mark options={fill=white, line width=0.6pt}, forget plot]
+      coordinates {(25.65,2.946e-15)};
+    \addplot[only marks, amberdk, mark=diamond, mark size=2.4pt, mark options={fill=white, line width=0.6pt}, forget plot]
+      coordinates {(25.15,3.845e-15)};
+    \addplot[only marks, teal, mark=square, mark size=2.0pt, mark options={fill=white, line width=0.6pt}, forget plot]
+      coordinates {(25.65,1.909e-16)};
+    \addplot[only marks, cerulean, mark=o, mark size=2.1pt, mark options={fill=white, line width=0.6pt}, forget plot]
+      coordinates {(25.15,1.276e-16)};
+
+    % Curves (verified 4096^3 FAST spectrum on M5 Pro)
+    \addplot[crimson, thick, mark=triangle*, mark size=1.9pt] coordinates {
+      (12,6.714e-9) (13,7.520e-10) (14,2.247e-11) (15,5.288e-12)
+      (16,1.569e-13) (17,9.616e-15) (18,1.102e-15) (19,8.769e-17) (20,8.769e-17)
+      (21,8.769e-17) (22,8.769e-17) (23,8.769e-17) (24,8.769e-17)
+    };
+    \addlegendentry{$\phi{=}4$}
+
+    \addplot[amberdk, thick, densely dashed, mark=diamond*, mark size=1.8pt] coordinates {
+      (12,3.572e-12) (13,1.061e-13) (14,1.913e-14) (15,1.119e-15)
+      (16,6.846e-17) (17,3.299e-17) (18,3.299e-17) (19,3.299e-17) (20,3.299e-17)
+      (21,3.299e-17) (22,3.299e-17) (23,3.299e-17) (24,3.299e-17)
+    };
+    \addlegendentry{$\phi{=}2$}
+
+    \addplot[teal, thick, dashed, mark=square*, mark size=1.5pt] coordinates {
+      (12,3.702e-14) (13,2.661e-15) (14,2.774e-16) (15,1.054e-17)
+      (16,4.763e-18) (17,4.763e-18) (18,4.763e-18) (19,4.763e-18) (20,4.763e-18)
+      (21,4.763e-18) (22,4.763e-18) (23,4.763e-18) (24,4.763e-18)
+    };
+    \addlegendentry{$\phi{=}0.5$}
+
+    \addplot[cerulean, thick, mark=*, mark size=1.55pt] coordinates {
+      (12,4.241e-14) (13,2.216e-15) (14,1.208e-16) (15,2.461e-18)
+      (16,2.461e-18) (17,2.461e-18) (18,2.461e-18) (19,2.461e-18) (20,2.461e-18)
+      (21,2.461e-18) (22,2.461e-18) (23,2.461e-18) (24,2.461e-18)
+    };
+    \addlegendentry{Uniform}
+
+    \addlegendimage{only marks, slate, mark=o, mark size=1.75pt, mark options={fill=white, line width=0.6pt}}
+    \addlegendentry{Native DGEMM}
+  \end{semilogyaxis}
+
+  % ================= PANEL (b): EFFECTIVE RATE & CPU MARGIN vs s (8192^3) =================
+  \begin{axis}[
+    at={(accplot.south east)}, anchor=south west, xshift=19mm,
+    paper axis,
+    scale only axis, width=62mm, height=36mm,
+    title={\textbf{(b) Throughput vs.\ Modulus Count ($N = 8192$)}},
+    title style={font=\sffamily\scriptsize, text=navy, yshift=-3pt},
+    xlabel={Number of moduli with INT8 residues ($s$)},
+    xlabel style={at={(axis description cs:0.5,0)}, anchor=north, yshift=-6mm},
+    ylabel={Effective FP64 rate (TFLOPS)},
+    xmin=7.2, xmax=24.8, ymin=0, ymax=8.3,
+    xtick pos=bottom, ytick pos=left,
+    xtick={8,10,12,14,16,18,20,22,24},
+    ytick={0,2,4,6,8},
+    grid=major,
+    tick align=outside, font=\sffamily\scriptsize,
+    legend style={at={(0.98,0.97)}, anchor=north east, draw=rulecol,
+      fill=white, fill opacity=0.92, text opacity=1,
+      font=\sffamily\fontsize{5.8}{6.5}\selectfont,
+      row sep=-0.5pt, inner sep=1.8pt, cells={anchor=west}},
+  ]
+    % Shaded CPU ceiling band (0 .. 1.68 TFLOPS)
+    \fill[tint!90!slate!14] (axis cs:7.2,0) rectangle (axis cs:24.8,1.68);
+    \addplot[slate, thick, densely dashed, forget plot] coordinates {(7.2,1.68) (24.8,1.68)};
+    \node[anchor=south west, font=\sffamily\fontsize{5.5}{6.1}\selectfont\bfseries, text=slate]
+      at (axis cs:7.5,1.74) {CPU FP64 ceiling (1.68 TFLOPS)};
+
+    % Accelerate reference line (0.518 TFLOPS) — left-aligned above each reference line
+    \addplot[muted, semithick, dotted, forget plot] coordinates {(7.2,0.518) (24.8,0.518)};
+    \node[anchor=south west, font=\sffamily\fontsize{5.4}{6.0}\selectfont, text=muted]
+      at (axis cs:7.5,0.58) {Accelerate (0.52 TFLOPS)};
+
+    % Analytical 60.38 / s INT8 bound curve
+    \addplot[amberdk, thick, densely dashdotted, domain=8:24, samples=65] {60.38 / x};
+    \addlegendentry{INT8 bound ($60.38/s$ TFLOPS)}
+
+    % Release s sweep at 8192^3 (zero-copy, performance profile; only marks)
+    \addplot[only marks, cerulean, mark=*, mark size=2.4pt,
+      mark options={fill=cerulean, draw=white, line width=0.45pt}] coordinates {
+      (8,6.803) (14,4.062) (16,3.568) (18,3.160) (19,2.939) (20,2.801)
+      (21,2.664) (22,2.532) (23,2.427) (24,2.332)
+    };
+    \addlegendentry{Measured Ozaki-II}
+
+    % Callout labels positioned cleanly clear of curves and legend box
+    \node[anchor=north west, align=left, font=\sffamily\fontsize{5.5}{6.0}\selectfont\bfseries, text=ceruleandk]
+      at (axis cs:7.40,5.75) {6.80\\($s{=}8$)};
+    \node[anchor=north east, font=\sffamily\fontsize{5.6}{6.2}\selectfont\bfseries, text=ceruleandk]
+      at (axis cs:13.75,3.88) {4.06};
+    \node[anchor=south west, font=\sffamily\fontsize{5.6}{6.2}\selectfont\bfseries, text=teal]
+      at (axis cs:16.05,3.95) {3.57 (95\%)};
+    \node[anchor=south west, font=\sffamily\fontsize{5.6}{6.2}\selectfont\bfseries, text=crimson]
+      at (axis cs:20.15,3.22) {2.80 (93\%)};
+
+    % Measured margin at s=16 (3.568 vs 1.68 CPU ceiling = 2.12x -> 2.1x)
+    \draw[{Stealth[length=1.2mm,width=0.9mm]}-{Stealth[length=1.2mm,width=0.9mm]}, teal, line width=0.7pt]
+      (axis cs:16,1.72) -- (axis cs:16,3.45);
+    \node[anchor=west, fill=white, inner sep=0.8pt, font=\sffamily\fontsize{5.6}{6.2}\selectfont\bfseries, text=teal]
+      at (axis cs:16.25,2.60) {$2.1\times$};
+
+    % Measured margin at s=20 (2.801 vs 1.68 CPU ceiling = 1.67x -> 1.7x)
+    \draw[{Stealth[length=1.2mm,width=0.9mm]}-{Stealth[length=1.2mm,width=0.9mm]}, crimson!80, line width=0.65pt]
+      (axis cs:20,1.72) -- (axis cs:20,2.68);
+    \node[anchor=west, fill=white, inner sep=0.8pt, font=\sffamily\fontsize{5.5}{6.1}\selectfont\bfseries, text=crimson]
+      at (axis cs:20.25,2.15) {$1.7\times$};
+  \end{axis}
+\end{tikzpicture}
+\bicaption{\textbf{Accuracy and throughput as functions of the number of moduli $s$.}
+(a)~Largest scaled entrywise error over 64 sampled entries of real products of
+order 4096, for uniform $[-1,1)$ inputs and
+exponent-spread inputs $(u - \tfrac{1}{2})\exp(\phi z)$ with
+$\phi \in \{0.5, 2, 4\}$, where larger $\phi$ widens the exponent range
+(Section~\ref{sec:eval_accuracy}). Once every sampled entry is correctly
+rounded, more moduli no longer change the error. Hollow markers in the
+rightmost column show a native FP64 DGEMM on the CPU on the same entries.
+(b)~Measured rate of real products at order 8192, the INT8 bound
+($(60.38/s)$~TFLOPS), the CPU's modeled FP64 ceiling (1.68~TFLOPS), and the
+Accelerate baseline (0.52~TFLOPS). The arrows mark the measured margins over
+the CPU's ceiling at $s{=}16$ and $s{=}20$; percentages are fractions of the
+bound. The $s{=}8$ point matches most Stage~2 runs in
+Figure~\ref{fig:solvers}a.}{\textbf{精度与吞吐随模数个数 $s$ 的变化。}
+(a)~4096 阶实数乘法 64 个抽样元素上的最大缩放逐元素误差，输入为 $[-1,1)$ 均匀分布和 $\phi \in \{0.5, 2, 4\}$ 的指数跨度分布 $(u - \tfrac{1}{2})\exp(\phi z)$（$\phi$ 越大，指数范围越宽，见第~\ref{sec:eval_accuracy} 节）。所有抽样元素都正确舍入之后，再增加模数误差也不再变化。最右一列的空心标记为 CPU 上原生 FP64 DGEMM 在同样这些元素上的误差。
+(b)~8192 阶实数乘法的实测吞吐、INT8 上限（$(60.38/s)$~TFLOPS）、CPU 的 FP64 模型上限（1.68~TFLOPS）与 Accelerate 基线（0.52~TFLOPS）。箭头为 $s{=}16$ 与 $s{=}20$ 时实测吞吐相对 CPU 上限的余量；百分比为占上限的比例。$s{=}8$ 的点与图~\ref{fig:solvers}a 中多数阶段~2 测试的设置一致。}
+\label{fig:accuracy}
+\end{figure}

@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use Metal-Ozaki-FP64 in academic work, please cite it using the metadata below."
+type: software
+title: "Boosting FP64 Linear Algebra on Apple Silicon with GPU Neural Accelerators via the Ozaki-II Scheme"
+authors:
+  - given-names: Huanyu
+    family-names: Zhang
+    email: zhang@dyn.phys.s.u-tokyo.ac.jp
+    affiliation: "Department of Physics, The University of Tokyo, Hongo, Tokyo 113-0033, Japan"
+repository-code: "https://github.com/Heavy-YYMonster/Metal-Ozaki-FP64"
+url: "https://github.com/Heavy-YYMonster/Metal-Ozaki-FP64"
+license: Apache-2.0
+version: "1.2.0"
+date-released: "2026-12-10"
+keywords:
+  - apple-silicon
+  - metal
+  - ozaki-scheme
+  - fp64
+  - blas
+  - linear-algebra
+  - cholesky
+  - lu-factorization

@@ -1,0 +1,12 @@
+*.aux
+*.log
+*.blg
+*.out
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.xdv
+main_zh.bbl
+
+# Compiled PDFs are build outputs; rebuild with latexmk.
+*.pdf

@@ -1,0 +1,50 @@
+# Python environment & caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+wrappers/python/metal_ozaki/_native/
+
+# C / Objective-C / Metal build artifacts
+*.o
+*.a
+*.dylib
+*.so
+*.air
+*.metallib
+*.dSYM/
+
+# PDFs & large binary artifacts (compiled PDFs are never tracked in git)
+*.pdf
+results/raw/
+*.bin
+*.npy
+*.npz
+
+# Phase 0/4/5 archive & audit locks
+/results/.*.lock
+/results/figures/.*.lock
+local-audits/
+
+# LaTeX build intermediates
+*.aux
+*.log
+*.fls
+*.fdb_latexmk
+*.out
+*.synctex.gz
+*.blg
+*.toc
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
