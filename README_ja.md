@@ -73,26 +73,40 @@ Apple M5 Pro（`Apple10`、20 GPU コア、18 CPU コア、64 GiB ユニファ�
 
 - **精度動作点**：4096 次・64 点の実数厳密有理数監査において、`s = 16` は一様分布入力で `0 ULP`、指数幅 `φ ≤ 0.5` で `≤ 1 ULP`、`φ = 2` で `≤ 7 ULP` を達成しています。1024 次・64 点の複素厳密監査（[`results/m5_pro_phase5_zgemm_ecosystem.md`](results/m5_pro_phase5_zgemm_ecosystem.md)）では、2M `s = 18` が一様バランス入力で `0 ULP` を達成しています。指数幅がさらに広い入力では `s` を増やす（実数最大 `24` / 複素 2M 最大 `22`）か、ソルバーの段階的エスカレーションを利用できます。
 
-| ワークロード | サイズ・設定 | 実効 FP64 性能 | 主な指標・高速化率 |
+| ワークロード | 設定 | 実効 FP64 | 主な指標・高速化率 |
 | --- | --- | ---: | --- |
-| **実数 `DGEMM`（Ozaki-II）** | `8192³ s=16` / `s=14` | **`3.57`** / **`4.06 TFLOPS`** | `60.38/s` INT8 上限の **95% / 94%**（Acc. 比 `6.9× / 7.8×`、CPU 上限 `1.68` 比 `2.1× / 2.4×`） |
-| **実数 `DGEMM`（Ozaki-II）** | `4096³ s=16` / `s=14` | **`3.33`** / **`3.78 TFLOPS`** | INT8 上限の **88% / 88%**（Acc. 比 `6.1× / 6.9×`） |
-| **実数 `DGEMM`（高 `s`）** | `8192³ s=18` / `s=20` / `s=24` | **`3.16` / `2.80` / `2.33 TFLOPS`** | INT8 上限の **94% / 93% / 93%**（`s=20` でも CPU 上限比 `1.7×`） |
-| **複素 `ZGEMM 2M`** | `8192³ s=18` / `s=16` | **`6.20`** / **`6.92 TFLOPS`** | `2×60.38/s` 上限の **92% / 92%**（4M `s=16` `3.51 TFLOPS` 比 `1.97×`） |
-| **亜立方 FastMM（実数 `s=16`）** | `8192` / `12K` / `16K`（`AUTO`） | **`3.78` / `3.87` / `3.82 TFLOPS`** | 標準 Ozaki-II（12K 以降外層ブロック化）比 **`1.05×` / `1.15×` / `1.17×`**、**`0 bit diffs`** |
-| **亜立方 FastMM（`s=14` / `Z2M`）** | `16K s=14`（`Winograd`） / `Z2M 12K s=18` | **`4.43`** / **`6.78 TFLOPS`** | ブロック標準比 **`1.16×` / `1.19×`**（`Z2M 16K s=18`：`6.63 TFLOPS`、`1.13×`）、**`0 diffs`** |
-| **亜立方 FastMM（`balanced`、`16K`）** | 実数 `s=16` / `Z2M s=18` | **`3.44`** / **`6.23 TFLOPS`** | 標準経路比 **`1.05×` / `1.06×`**、作業領域 `13.3` / `11.6 GiB`（`performance` 比 `90%` / `94%`）、**`0 diffs`** |
-| **18 コア CPU `SME+NEON`** | `4096³` / `8192³` FP64 | **`1.46`** / **`1.29 TFLOPS`** | Acc.（`0.55 / 0.52`）比 `2.7× / 2.5×`、18T OpenBLAS（`0.87 / 0.82`）比 `1.7× / 1.6×` |
-| **実数 `16K` LU（1 RHS、良条件）** | Stage 1 `AUTO/FP16`（Stage 2 `s=8` / Stage 3） | **`9.14 TFLOPS`**（`3.82` / `2.44`） | ブロック Acc.（`0.46`）比 **`20×`**、OB（`0.56`）比 **`16×`**、SME+NEON（`0.85`）比 **`10.7×`** |
-| **実数 `16K` Cholesky（1 RHS、良条件）** | Stage 1 `AUTO/BF16`（Stage 2 `s=9` / Stage 3） | **`10.86 TFLOPS`**（`3.60` / `2.51`） | ブロック Acc.（`0.47`）比 **`23×`**、OB（`0.59`）比 **`19×`**、SME+NEON（`0.78`）比 **`14.0×`** |
-| **複素 `16K` LU（1 RHS、良条件）** | Stage 1 `AUTO/FP16`（Stage 2 `s=8` / Stage 3） | **`13.64 TFLOPS`**（`7.00` / `3.81`） | Acc.（`0.51`）比 **`27×`**、OB（`0.61`）比 **`22×`**、SME+NEON（`1.21`）比 **`11.2×`** |
-| **複素 `16K` Cholesky（1 RHS、良条件）** | Stage 1 `AUTO/FP16`（Stage 2 `s=8` / Stage 3） | **`16.18 TFLOPS`**（`6.55` / `3.71`） | Acc.（`0.50`）比 **`32×`**、OB（`0.59`）比 **`27×`**、SME+NEON（`1.00`）比 **`16.1×`**；全 4 ソルバーで `η ≤ 4.7e-3`、`balanced` でも Stage 1 性能の `90–95%` を維持。なおベンチマークの Stage 2 行は `s = 8`（実数 Cholesky は `s = 9`）、API 既定値は `s = 10` |
-| **二系統電力効率（`8192³`、60 秒）** | Ozaki-II `s=16` / `s=14` | **`68.8` / `81.4 GFLOP/J`** SoC | `s=16` で Acc. 比 `3.4×`（SoC）；システム全体 SMC **`35.6` / `41.6 GFLOP/J`** |
+| **実数 `DGEMM`** | `8192³`, `s=16` (`s=14`) | **`3.57`** (`4.06`) TFLOPS | INT8 上限の **95%** · **`6.9×`** Acc. · **`2.1×`** CPU 上限 |
+| **複素 `ZGEMM 2M`** | `8192³`, `s=18` (`s=16`) | **`6.20`** (`6.92`) TFLOPS | INT8 上限の **92%** · **`1.97×`** vs 4M |
+| **亜立方 FastMM** | `12K–16K`, `s=16` / `Z2M s=18` | **`3.87` / `6.78`** TFLOPS | **`+13–19%`** 標準経路比（12K 以降ブロック化）· **`0 bit diffs`** |
+| **CPU `SME+NEON`** | `4096³` / `8192³` FP64 | **`1.46` / `1.29`** TFLOPS | **`2.7×` / `2.5×`** Acc. · **`1.7×` / `1.6×`** OB |
+| **実数 `16K` LU** | Stage 1 (`FP16`, 1 RHS) | **`9.14`** TFLOPS | **`20×`** Acc. · **`16×`** OB · **`10.7×`** SME+NEON |
+| **実数 `16K` Cholesky** | Stage 1 (`BF16`, 1 RHS) | **`10.86`** TFLOPS | **`23×`** Acc. · **`19×`** OB · **`14.0×`** SME+NEON |
+| **複素 `16K` LU / Chol** | Stage 1 (`FP16`, 1 RHS) | **`13.64` / `16.18`** TFLOPS | **`27×` / `32×`** Acc. · **`11.2×` / `16.1×`** SME+NEON |
+| **SoC 電力効率（`8192³`）** | 60 秒, `s=16` (`s=14`) | **`68.8`** (`81.4`) GFLOP/J | `s=16` で Acc. 比 **`3.4×`** の SoC 電力効率 |
 
-略記：`Acc. = Apple Accelerate`、`OB = 18 スレッド OpenBLAS (VORTEX)`。
+略記：`Acc. = Apple Accelerate`、`OB = 18 スレッド OpenBLAS (VORTEX)`。全 4 種の `16K` 良条件ソルバーで `η ≤ 4.7e-3` を達成し、既定の `balanced` プロファイルでも Stage 1 性能の `90–95%` を維持します。
 
 <details>
-<summary><strong>複数右辺（16K / 32K）およびワークスペース解放キャリブレーション（64 GiB M5 Pro）</strong></summary>
+<summary><strong>詳細ベンチマーク内訳（4096³・高 s・balanced FastMM・Stage 2/3・複数右辺・RSS 解放）</strong></summary>
+
+#### 追加 GEMM・FastMM・ソルバーステージ・システム全体電力効率
+
+| ワークロード | サイズ・設定 | 実効 FP64 性能 | 主な指標・高速化率 |
+| --- | --- | ---: | --- |
+| **実数 `DGEMM`（`4096³`）** | `s=16` / `s=14` | **`3.33`** / **`3.78 TFLOPS`** | `60.38/s` INT8 上限の **88% / 88%**（Acc. 比 `6.1× / 6.9×`） |
+| **実数 `DGEMM`（高 `s`）** | `8192³ s=18` / `s=20` / `s=24` | **`3.16` / `2.80` / `2.33 TFLOPS`** | INT8 上限の **94% / 93% / 93%**（`s=20` は CPU 上限 `1.68` の `1.7×`） |
+| **亜立方 FastMM（実数 `s=16`）** | `8192` / `12K` / `16K`（`AUTO`） | **`3.78` / `3.87` / `3.82 TFLOPS`** | 標準 Ozaki-II（12K 以降外層ブロック化）比 **`1.05×` / `1.15×` / `1.17×`**、`0 bit diffs` |
+| **亜立方 FastMM（`s=14` / `Z2M`）** | `16K s=14`（`Winograd`） / `Z2M 12K` / `16K s=18` | **`4.43`** / **`6.78`** / **`6.63 TFLOPS`** | 外層ブロック標準比 **`1.16×` / `1.19×` / `1.13×`**（`12K s=14`：`4.40`、`1.15×`）、`0 diffs` |
+| **亜立方 FastMM（`balanced`、`16K`）** | 実数 `s=16` / `Z2M s=18` | **`3.44`** / **`6.23 TFLOPS`** | 標準経路比 **`1.05×` / `1.06×`**、作業領域 `13.3` / `11.6 GiB`（`performance` 比 `90%` / `94%`）、`0 diffs` |
+| **実数 `16K` LU（Stage 2 / 3）** | Stage 2 `s=8` / Stage 3 `s=16` | **`3.82`** / **`2.44 TFLOPS`** | 対照：ブロック Acc.（`0.46`）、OB（`0.56`）、SME+NEON（`0.85`） |
+| **実数 `16K` Cholesky（Stage 2 / 3）** | Stage 2 `s=9` / Stage 3 `s=16` | **`3.60`** / **`2.51 TFLOPS`** | 対照：ブロック Acc.（`0.47`）、OB（`0.59`）、SME+NEON（`0.78`） |
+| **複素 `16K` LU（Stage 2 / 3）** | Stage 2 `s=8` / Stage 3 `s=18` | **`7.00`** / **`3.81 TFLOPS`** | 対照：Acc.（`0.51`）、OB（`0.61`）、SME+NEON（`1.21`） |
+| **複素 `16K` Cholesky（Stage 2 / 3）** | Stage 2 `s=8` / Stage 3 `s=18` | **`6.55`** / **`3.71 TFLOPS`** | 対照：Acc.（`0.50`）、OB（`0.59`）、SME+NEON（`1.00`） |
+| **システム全体 SMC 電力効率（`8192³`）** | 60 秒, `s=16` / `s=14` | **`35.6` / `41.6 GFLOP/J`** | 対応する SoC パッケージ **`68.8` / `81.4 GFLOP/J`** |
+
+注：上記ベンチマークの Stage 2 は `s = 8`（実数 Cholesky は `s = 9`）を使用していますが、API 既定値は `s = 10` です。`4096³` / `8192³` DGEMM の CPU 基準値は Accelerate `0.55 / 0.52`、18T OpenBLAS `0.87 / 0.82`、複素 4M `8192³ s=16` は `3.51 TFLOPS` です。
+
+#### 複数右辺（16K / 32K）およびワークスペース解放キャリブレーション（64 GiB M5 Pro）
 
 2 バイト常駐ソルバーは複数の右辺ベクトル（RHS）を 4 本単位でグループ化して反復改良し、分解因子と行列の読み込みを共有します。下表はリリース再測定における分解＋反復改良のエンドツーエンド中央値時間（秒）です。列単位（column by column）の対照群では 4 本グループ化のみを無効化しています。
 
@@ -114,20 +128,21 @@ Apple M5 Pro（`Apple10`、20 GPU コア、18 CPU コア、64 GiB ユニファ�
 
 ## 主な機能
 
-- **汎用 BLAS `DGEMM`・複素 2M `ZGEMM`・マイクロタイルバッチ処理**：
-  - 単一回丸め `alpha` とビット完全一致整数 IEEE-754 `beta * C0`（`beta == 0` 時は `C0` を一切参照しない）を備えた完全な `C <- alpha * op(A) * op(B) + beta * C`、行/列優先と実数 4 種・複素 9 種の転置レイアウト、2D タイルスウィズル、書き込み前非有限値検出をサポートします。
-  - 複素 `ZGEMM` は **2M Gaussian-CRT**（`4k+1` 型の法による `2s` 回の剰余 INT8 GEMM、FP64 既定 `s = 18` / スループット設定 `s = 15`）を採用し、デバイス側で実部・虚部スケール不均衡（`OZ_ZFLAG_IMBALANCED`）を検出した際は自動的に **4M 分割経路**（`s = 16`）へフォールバックします。
-  - **GPU バッチ処理マイクロタイル（`tgid.z = B * s`）** は `256 × 96³` で個別呼び出し比 **`24×`**（`23.8×`）高速（`256 × {256³, 512³, 1024³}` で `0.89 / 1.57 / 2.18 TFLOPS`）。また `prepare_b` により、同一の右辺行列 `B` に対する繰り返し乗算 `A_i @ B` でエンコード済み平面を GPU にキャッシュできます。
-- **有限環上のビット完全一致亜立方 FastMM（`csrc/include/ozaki_smirnov.h`、`0 bit diffs`）**：
-  - 有限環 $\mathbb{Z}/m_t\mathbb{Z}$ 上の剰余演算は厳密であるため、スカラー除数が法 $m_t$ に関して可逆であれば双線形高速行列乗算の恒等式が数値安定性劣化ゼロでそのまま成立します。
-  - **Strassen–Winograd `<2,2,2;7>`**（除算不要で $m_0 = 256$ と全奇法に対応）、**純二進 Smirnov `<3,3,6;40>`**（奇法での厳密 $/8 \bmod m_t$、$m_0 = 256$ は自動で Winograd へフォールバック）、および **2 階層 `Winograd ⊗ Smirnov <6,6,12;280>`** を実装し、`12K–16K` で **13–19%** 高速化します（`12K s=14` Smirnov：`4.40 TFLOPS`、`1.15×`；`12K s=16` Smirnov：`3.87 TFLOPS`、`1.15×`；`16K s=14` Winograd：`4.43 TFLOPS`、`1.16×`；`16K s=16` Winograd：`3.82 TFLOPS`、`1.17×`；複素 2M `12K / 16K s=18`：`6.78 / 6.63 TFLOPS`、`1.19× / 1.13×`）。
-  - メモリ上限時（`balanced`/`background` プロファイルまたは `OZAKI_FASTMM_MEM_CAP_MB`）には、`AUTO` がフルプラン → Winograd 融合（Tier 1）→ 外層ブロック化 Winograd（Tier 2）→ 予算制約付き標準経路（Tier 1C）へと段階的にフォールバックし、いずれの階層でもビット完全一致を保ちます。
-- **3 段階適応精度 実数・複素密線形方程式ソルバー（`csrc/include/ozaki_mxp.h`, `ozaki_zmxp.h`, `ozaki_zsolver.h`）**：
-  - **Stage 1（16-bit 更新 + FP64 Krylov 反復改良）**：`N >= 2048` は既定で 2 バイト常駐 `FP16`/`BF16` 格納（必要時は FP32 格納で再試行、小規模行列は FP32 格納）を用いて 16-bit trailing 更新（8192 次で `31.3 TFLOPS`）+ FP32 パネルおよび対角オーバーレイ + CPU 保護付き `STRTRI`/`CTRTRI` + GPU TRSM-as-GEMM & GPU `LASWP` + 3M Karatsuba 複素 trailing（実虚不均衡時は 4M 自動保護）+ オプション Metal 4.1 `FP8 E4M3` + FP64 GMRES-IR（LU）/ 前処理付き CG-IR（SPD/HPD Cholesky）を実行し、既定スケーリング後退誤差 $\eta \le 0.01$（$N < 100$ では $1/N$ に緩和）を目標とします。
-  - **Stage 2（少数法 Ozaki-II 反復改良、既定 `s = 10`）**：16-bit 格納のオーバーフローや反復停滞時に、少数法 Ozaki-II trailing 更新 + FP64（または低 `s` での保護付き FP32）パネル + FP64 反復改良（単一 RHS は GMRES/CG Krylov、複数 RHS は定常反復改良）へ移行します。
-  - **Stage 3（フル精度 Ozaki-II、`s = 16 / 18`）**：FP64 SME+NEON パネル + GPU `DSYRK`/`ZHERK` + 厳密な 1 始まりの LAPACK `info`。極端なスケーリング（`10^±150`）、交互広ダイナミックレンジ、悪条件（`kappa = 10^12`）、特異・非正定値行列で自動エスカレーションを検証済みであり、入力 `A` および Cholesky 厳密上三角をビット単位で保持します。
-- **自社実装 18 コア異種 `3 SME + 15 NEON` CPU BLAS（`csrc/sme/`）**：
-  - 公開 API のみの階層 QoS + 競合プローブスケジューリングにより、**`1.46 TFLOPS`**（`4096³`）および **`1.29 TFLOPS`**（`8192³`）のネイティブ FP64 `DGEMM`（Apple Accelerate 比 `2.5–2.7×`）を `Accelerate.framework` 静的リンクなしで達成します。ソルバーのパネル分解エンジンとして機能するほか、512-bit SVL FP64 SME 搭載 Mac では `backend="sme_neon"` で独立したネイティブ FP64 CPU BLAS としても利用可能です。M5 Pro のクラスタ共有 SME 特性解析とスレッド配置の詳細は姉妹リポジトリ [Apple-M5-SME-Research](https://github.com/Heavy-YYMonster/Apple-M5-SME-Research) をご参照ください。
+- **汎用 BLAS `DGEMM`・複素 2M `ZGEMM`・バッチ処理**
+
+  単一回丸め `alpha`・ビット完全一致整数 IEEE-754 `beta * C0`（`beta == 0` 時は `C0` を一切参照しない）・書き込み前 `NaN`/`Inf` 保護を備えた完全な `C <- alpha * op(A) * op(B) + beta * C`、複素 2M Gaussian-CRT（実虚不均衡時は 4M へ自動フォールバック）、GPU マイクロタイルバッチ（`256 × 96³` で **`24×`** 高速）、および繰り返し `A_i @ B` 向け `prepare_b` キャッシュを提供します。
+
+- **ビット完全一致の亜立方 FastMM（`0 bit diffs`）**
+
+  有限環 $\mathbb{Z}/m_t\mathbb{Z}$ 上の厳密な剰余演算により、Strassen–Winograd と Smirnov アルゴリズムを数値安定性劣化ゼロで適用し、`12K–16K` 規模で **13–19%** 高速化します。メモリ上限下（`balanced` / `background` または `OZAKI_FASTMM_MEM_CAP_MB`）では、`AUTO` がビット完全一致の階層に沿って滑らかにフォールバックします。
+
+- **3 段階適応型線形ソルバー（`LU` / `Cholesky`、最大 `32K`）**
+
+  高速な 16-bit GPU trailing 更新＋FP64 Krylov 反復改良（**Stage 1**）から開始し、ダイナミックレンジや条件数に応じて少数法（**Stage 2**）またはフル精度 Ozaki-II（**Stage 3**）へ自動エスカレーションします。呼び出し側の入力 `A` と Cholesky の厳密上三角成分はビット単位で保持されます。
+
+- **自社実装 `3 SME + 15 NEON` CPU BLAS**
+
+  公開 API のみの階層 QoS + 競合プローブスケジューリングにより、**`1.46` / `1.29 TFLOPS`** のネイティブ FP64 `DGEMM`（Apple Accelerate 比 `2.5–2.7×`）を `Accelerate.framework` 静的リンクなしで達成します。ソルバーのパネルエンジンとしてはもちろん、512-bit SVL FP64 SME 搭載 Mac では `backend="sme_neon"` で単体利用も可能です。姉妹研究リポジトリ [Apple-M5-SME-Research](https://github.com/Heavy-YYMonster/Apple-M5-SME-Research) もご参照ください。
 
 ---
 
@@ -195,8 +210,16 @@ with MetalContext() as ctx:
   ```
 
 <details>
-<summary><strong>詳細 API 仕様（ソルバー、Prepared-B、ゼロコピー NoCopy、連続高速経路）</strong></summary>
+<summary><strong>詳細 API・実装仕様（3 段階ソルバー、FastMM 階層、ゼロコピー NoCopy、連続高速経路）</strong></summary>
 
+- **3 段階ソルバーの内部仕様（`csrc/include/ozaki_mxp.h`, `ozaki_zmxp.h`, `ozaki_zsolver.h`）**：
+  - **Stage 1**：`N >= 2048` は既定で 2 バイト常駐 `FP16`/`BF16` 格納（必要時は FP32 格納で再試行、小規模行列は FP32 格納）を用いて 16-bit trailing 更新（8192 次 `31.3 TFLOPS`）+ FP32 パネルおよび対角オーバーレイ + CPU 保護付き `STRTRI`/`CTRTRI` + GPU TRSM-as-GEMM & GPU `LASWP` + 3M Karatsuba 複素 trailing（実虚不均衡時は 4M 自動保護）+ オプション Metal 4.1 `FP8 E4M3` + FP64 GMRES-IR（LU）/ 前処理付き CG-IR（SPD/HPD Cholesky）を実行し、既定スケーリング後退誤差 $\eta \le 0.01$（$N < 100$ では $1/N$ に緩和）を目標とします。
+  - **Stage 2（既定 `s = 10`）**：少数法 Ozaki-II trailing 更新 + FP64（または低 `s` での保護付き FP32）パネル + FP64 反復改良（単一 RHS は GMRES/CG Krylov、複数 RHS は定常反復改良）。
+  - **Stage 3（`s = 16 / 18`）**：FP64 SME+NEON パネル + GPU `DSYRK`/`ZHERK` + 厳密な 1 始まりの LAPACK `info`。極端なスケーリング（`10^±150`）、交互広ダイナミックレンジ、悪条件（`kappa = 10^12`）、特異・非正定値行列で検証済みです。
+- **FastMM 方式とメモリ階層（`csrc/include/ozaki_smirnov.h`）**：
+  - **Strassen–Winograd `<2,2,2;7>`**（除算不要で $m_0 = 256$ と全奇法に対応）、**純二進 Smirnov `<3,3,6;40>`**（奇法での厳密 $/8 \bmod m_t$、$m_0 = 256$ は自動で Winograd へフォールバック）、および **2 階層 `Winograd ⊗ Smirnov <6,6,12;280>`** を実装。メモリ上限下ではフルプラン → Winograd 融合（Tier 1）→ 外層ブロック化 Winograd（Tier 2）→ 予算制約標準経路（Tier 1C）へと自動移行します。
+- **バッチマイクロタイルおよび複素 2M（`tgid.z = B * s`）**：
+  - 行/列優先と実数 4 種・複素 9 種の転置エンコード、2D タイルスウィズル、複素 2M Gaussian-CRT（`4k+1` 型の法、既定 `s = 18` / スループット設定 `s = 15`、`OZ_ZFLAG_IMBALANCED` 時は 4M `s = 16` へ自動フォールバック）、および `256 × {256³, 512³, 1024³}` で `0.89 / 1.57 / 2.18 TFLOPS`（`256 × 96³` で `23.8×`）を実現します。
 - **`solve_mxp` / `zlu_factor` / `zcholesky` / `zsolve`**：
   - `solve_mxp` は入力 dtype から実数・複素 3 段階ソルバーを自動選択し、1 次元ベクトルまたは 2 次元複数 RHS 行列を受け取ります（形状を保持し入力配列は変更しません）。`sym_pos=True` では下三角を有効入力として扱い、診断情報に `stage_used`、`stage1_prec_used`、`final_hpl_err` を返します。精度指定は `"auto"`、`"fp16"`、`"bf16"`、`"fp32"`、`"fp8"` に対応します。
   - `zlu_factor` はパック済み因子と 0 始まりピボットを返し、`zcholesky` は元の厳密上三角をビット単位で保持したまま下三角因子を返します（いずれも LAPACK `info` とプロファイルを返却）。`zsolve` は Ozaki-II 反復改良を実行します。

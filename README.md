@@ -71,26 +71,40 @@ Measured on Apple M5 Pro (`Apple10`, 20 GPU cores, 18 CPU cores, 64 GiB unified 
 
 - **Precision operating points**: In 4096-order 64-point real exact audits, `s = 16` achieves `0 ULP` on uniform inputs, `≤ 1 ULP` for exponent spread `φ ≤ 0.5`, and `≤ 7 ULP` at `φ = 2`; in our 1024-order 64-point complex audit ([`results/m5_pro_phase5_zgemm_ecosystem.md`](results/m5_pro_phase5_zgemm_ecosystem.md)), 2M `s = 18` achieves `0 ULP` on uniform balanced inputs. Wider exponent spreads can raise `s` (up to `24` real / `22` complex 2M) or rely on solver escalation.
 
-| Workload | Shape & Config | Effective FP64 Rate | Key Metric / Speedup |
+| Workload | Config | Effective FP64 | Key Metric / Speedup |
 | --- | --- | ---: | --- |
-| **Real `DGEMM` (Ozaki-II)** | `8192³ s=16` / `s=14` | **`3.57`** / **`4.06 TFLOPS`** | **95% / 94%** of `60.38/s` INT8 bound (`6.9× / 7.8×` Acc., `2.1× / 2.4×` CPU ceiling `1.68`) |
-| **Real `DGEMM` (Ozaki-II)** | `4096³ s=16` / `s=14` | **`3.33`** / **`3.78 TFLOPS`** | **88% / 88%** of INT8 bound (`6.1× / 6.9×` Acc.) |
-| **Real `DGEMM` (high `s`)** | `8192³ s=18` / `s=20` / `s=24` | **`3.16` / `2.80` / `2.33 TFLOPS`** | **94% / 93% / 93%** of INT8 bound (`s=20`: `1.7×` CPU ceiling) |
-| **Complex `ZGEMM 2M`** | `8192³ s=18` / `s=16` | **`6.20`** / **`6.92 TFLOPS`** | **92% / 92%** of `2×60.38/s` bound (`1.97×` vs 4M `s=16` `3.51 TFLOPS`) |
-| **Subcubic FastMM (Real `s=16`)** | `8192` / `12K` / `16K` (`AUTO`) | **`3.78` / `3.87` / `3.82 TFLOPS`** | **`1.05×` / `1.15×` / `1.17×`** vs standard Ozaki-II (outer-blocked from 12K), **`0 bit diffs`** |
-| **Subcubic FastMM (`s=14` / `Z2M`)** | `16K s=14` (`Winograd`) / `Z2M 12K s=18` | **`4.43`** / **`6.78 TFLOPS`** | **`1.16×` / `1.19×`** vs blocked standard (`Z2M 16K s=18`: `6.63 TFLOPS`, `1.13×`), **`0 diffs`** |
-| **Subcubic FastMM (`balanced`, `16K`)** | Real `s=16` / `Z2M s=18` | **`3.44`** / **`6.23 TFLOPS`** | **`1.05×` / `1.06×`** vs standard at `13.3` / `11.6 GiB` (`90%` / `94%` of `performance`), **`0 diffs`** |
-| **18-Core CPU `SME+NEON`** | `4096³` / `8192³` FP64 | **`1.46`** / **`1.29 TFLOPS`** | `2.7× / 2.5×` Accelerate (`0.55 / 0.52`); `1.7× / 1.6×` 18T OpenBLAS (`0.87 / 0.82`) |
-| **Real `16K` LU (1 RHS, well-cond.)** | Stage 1 `AUTO/FP16` (Stage 2 `s=8` / Stage 3) | **`9.14 TFLOPS`** (`3.82` / `2.44`) | **`20×`** blocked Acc. (`0.46`), **`16×`** OB (`0.56`), **`10.7×`** SME+NEON (`0.85`) |
-| **Real `16K` Cholesky (1 RHS, well-cond.)** | Stage 1 `AUTO/BF16` (Stage 2 `s=9` / Stage 3) | **`10.86 TFLOPS`** (`3.60` / `2.51`) | **`23×`** blocked Acc. (`0.47`), **`19×`** OB (`0.59`), **`14.0×`** SME+NEON (`0.78`) |
-| **Complex `16K` LU (1 RHS, well-cond.)** | Stage 1 `AUTO/FP16` (Stage 2 `s=8` / Stage 3) | **`13.64 TFLOPS`** (`7.00` / `3.81`) | **`27×`** Acc. (`0.51`), **`22×`** OB (`0.61`), **`11.2×`** SME+NEON (`1.21`) |
-| **Complex `16K` Cholesky (1 RHS, well-cond.)** | Stage 1 `AUTO/FP16` (Stage 2 `s=8` / Stage 3) | **`16.18 TFLOPS`** (`6.55` / `3.71`) | **`32×`** Acc. (`0.50`), **`27×`** OB (`0.59`), **`16.1×`** SME+NEON (`1.00`); across all four solvers, `η ≤ 4.7e-3`, `balanced` keeps `90–95%` of Stage 1, and benchmark Stage 2 entries use `s = 8` (`s = 9` for real Cholesky) while the API default is `s = 10` |
-| **Dual-Domain Energy (`8192³`, 60 s)** | Ozaki-II `s=16` / `s=14` | **`68.8` / `81.4 GFLOP/J`** SoC | `3.4×` SoC vs Acc. at `s=16`; GPU whole-machine SMC **`35.6` / `41.6 GFLOP/J`** |
+| **Real `DGEMM`** | `8192³`, `s=16` (`s=14`) | **`3.57`** (`4.06`) TFLOPS | **95%** of INT8 bound · **`6.9×`** Acc. · **`2.1×`** CPU ceiling |
+| **Complex `ZGEMM 2M`** | `8192³`, `s=18` (`s=16`) | **`6.20`** (`6.92`) TFLOPS | **92%** of INT8 bound · **`1.97×`** vs 4M |
+| **Subcubic FastMM** | `12K–16K`, `s=16` / `Z2M s=18` | **`3.87` / `6.78`** TFLOPS | **`+13–19%`** vs standard (12K+ blocked) · **`0 bit diffs`** |
+| **CPU `SME+NEON`** | `4096³` / `8192³` FP64 | **`1.46` / `1.29`** TFLOPS | **`2.7×` / `2.5×`** Acc. · **`1.7×` / `1.6×`** OB |
+| **Real `16K` LU** | Stage 1 (`FP16`, 1 RHS) | **`9.14`** TFLOPS | **`20×`** Acc. · **`16×`** OB · **`10.7×`** SME+NEON |
+| **Real `16K` Cholesky** | Stage 1 (`BF16`, 1 RHS) | **`10.86`** TFLOPS | **`23×`** Acc. · **`19×`** OB · **`14.0×`** SME+NEON |
+| **Complex `16K` LU / Chol** | Stage 1 (`FP16`, 1 RHS) | **`13.64` / `16.18`** TFLOPS | **`27×` / `32×`** Acc. · **`11.2×` / `16.1×`** SME+NEON |
+| **SoC Energy (`8192³`)** | 60 s, `s=16` (`s=14`) | **`68.8`** (`81.4`) GFLOP/J | **`3.4×`** SoC efficiency vs Acc. at `s=16` |
 
-Abbreviations: `Acc. = Apple Accelerate`, `OB = 18-thread OpenBLAS (VORTEX)`.
+Abbreviations: `Acc. = Apple Accelerate`, `OB = 18-thread OpenBLAS (VORTEX)`. All four `16K` well-conditioned solvers achieve `η ≤ 4.7e-3`, and the default `balanced` profile retains `90–95%` of Stage 1 throughput.
 
 <details>
-<summary><strong>Multi-RHS (16K / 32K) &amp; Workspace Reclamation Calibration (64 GiB M5 Pro)</strong></summary>
+<summary><strong>Full Benchmark Breakdown (4096³, High-s, Balanced FastMM, Stage 2/3, Multi-RHS &amp; RSS Reclamation)</strong></summary>
+
+#### Additional GEMM, FastMM, Solver Stages &amp; Energy
+
+| Workload | Shape & Config | Effective FP64 Rate | Key Metric / Speedup |
+| --- | --- | ---: | --- |
+| **Real `DGEMM` (`4096³`)** | `s=16` / `s=14` | **`3.33`** / **`3.78 TFLOPS`** | **88% / 88%** of `60.38/s` INT8 bound (`6.1× / 6.9×` Acc.) |
+| **Real `DGEMM` (high `s`)** | `8192³ s=18` / `s=20` / `s=24` | **`3.16` / `2.80` / `2.33 TFLOPS`** | **94% / 93% / 93%** of INT8 bound (`s=20`: `1.7×` CPU ceiling `1.68`) |
+| **Subcubic FastMM (Real `s=16`)** | `8192` / `12K` / `16K` (`AUTO`) | **`3.78` / `3.87` / `3.82 TFLOPS`** | **`1.05×` / `1.15×` / `1.17×`** vs standard Ozaki-II (outer-blocked from 12K), `0 bit diffs` |
+| **Subcubic FastMM (`s=14` / `Z2M`)** | `16K s=14` (`Winograd`) / `Z2M 12K` / `16K s=18` | **`4.43`** / **`6.78`** / **`6.63 TFLOPS`** | **`1.16×` / `1.19×` / `1.13×`** vs outer-blocked standard (`12K s=14`: `4.40`, `1.15×`), `0 diffs` |
+| **Subcubic FastMM (`balanced`, `16K`)** | Real `s=16` / `Z2M s=18` | **`3.44`** / **`6.23 TFLOPS`** | **`1.05×` / `1.06×`** vs standard at `13.3` / `11.6 GiB` (`90%` / `94%` of `performance`), `0 diffs` |
+| **Real `16K` LU (Stages 2 / 3)** | Stage 2 `s=8` / Stage 3 `s=16` | **`3.82`** / **`2.44 TFLOPS`** | vs blocked Acc. (`0.46`), OB (`0.56`), SME+NEON (`0.85`) |
+| **Real `16K` Cholesky (Stages 2 / 3)** | Stage 2 `s=9` / Stage 3 `s=16` | **`3.60`** / **`2.51 TFLOPS`** | vs blocked Acc. (`0.47`), OB (`0.59`), SME+NEON (`0.78`) |
+| **Complex `16K` LU (Stages 2 / 3)** | Stage 2 `s=8` / Stage 3 `s=18` | **`7.00`** / **`3.81 TFLOPS`** | vs Acc. (`0.51`), OB (`0.61`), SME+NEON (`1.21`) |
+| **Complex `16K` Cholesky (Stages 2 / 3)** | Stage 2 `s=8` / Stage 3 `s=18` | **`6.55`** / **`3.71 TFLOPS`** | vs Acc. (`0.50`), OB (`0.59`), SME+NEON (`1.00`) |
+| **Whole-Machine SMC Energy (`8192³`)** | 60 s, `s=16` / `s=14` | **`35.6` / `41.6 GFLOP/J`** | Paired with SoC **`68.8` / `81.4 GFLOP/J`** |
+
+Note: Benchmark Stage 2 entries above use `s = 8` (`s = 9` for real Cholesky), while the API default is `s = 10`; CPU reference rates for `4096³` / `8192³` DGEMM are Accelerate `0.55 / 0.52`, 18T OpenBLAS `0.87 / 0.82`, and 4M complex `8192³ s=16` is `3.51 TFLOPS`.
+
+#### Multi-RHS (16K / 32K) &amp; Workspace Reclamation Calibration (64 GiB M5 Pro)
 
 The 2-byte resident solvers refine multiple RHS in groups of four, sharing factor and matrix reads. The table shows end-to-end solve medians in seconds from the release re-measurement, including factorization and refinement; the column-by-column control disables only the four-RHS grouping.
 
@@ -112,20 +126,21 @@ The 2-byte resident solvers refine multiple RHS in groups of four, sharing facto
 
 ## Key Capabilities
 
-- **General BLAS `DGEMM`, Complex 2M `ZGEMM` & Micro-Tile Batching**:
-  - Full `C <- alpha * op(A) * op(B) + beta * C` with exact single-rounding `alpha`, bit-exact integer IEEE-754 `beta * C0` (never reading `C0` when `beta == 0`), native Row/ColMajor + 4-way real / 9-way complex transpose encoding, 2D tile swizzle, and pre-write non-finite detection.
-  - Complex `ZGEMM` uses **2M Gaussian-CRT** (`2s` modular INT8 GEMMs over `4k+1` moduli, FP64 default `s = 18` / throughput `s = 15`) with on-device Re/Im scale-imbalance detection (`OZ_ZFLAG_IMBALANCED`) falling back seamlessly to **4M split Re/Im** (`s = 16`).
-  - **Batched micro-tiles (`tgid.z = B * s`)** deliver **`24×`** (`23.8×`) speedup over separate calls on `256 × 96³` (`0.89 / 1.57 / 2.18 TFLOPS` on `256 × {256³, 512³, 1024³}`), and `prepare_b` caches GPU-encoded `B` planes across repeated `A_i @ B` calls.
-- **Bit-Exact Finite-Ring Subcubic FastMM (`csrc/include/ozaki_smirnov.h`, `0 bit diffs`)**:
-  - Because modular arithmetic over $\mathbb{Z}/m_t\mathbb{Z}$ is exact, bilinear subcubic identities hold identically whenever every scalar divisor is invertible modulo $m_t$, giving zero stability loss.
-  - Implements **Strassen–Winograd `<2,2,2;7>`** (division-free, covers $m_0 = 256$ and all odd moduli), **pure-dyadic Smirnov `<3,3,6;40>`** (exact $/8 \bmod m_t$ for odd moduli with Winograd fallback for $m_0 = 256$), and **2-level `Winograd ⊗ Smirnov <6,6,12;280>`**, adding **13–19%** at `12K–16K` (`12K s=14` Smirnov: `4.40 TFLOPS`, `1.15×`; `12K s=16` Smirnov: `3.87 TFLOPS`, `1.15×`; `16K s=14` Winograd: `4.43 TFLOPS`, `1.16×`; `16K s=16` Winograd: `3.82 TFLOPS`, `1.17×`; complex 2M `12K / 16K s=18`: `6.78 / 6.63 TFLOPS`, `1.19× / 1.13×`).
-  - Under a workspace cap (`balanced`/`background` profile or `OZAKI_FASTMM_MEM_CAP_MB`), `AUTO` steps down from the full plan to Winograd fusion (Tier 1), outer-blocked Winograd (Tier 2), and finally the budgeted standard path (Tier 1C), all bit-identical.
-- **Three-Stage Adaptive Real & Complex Linear Solvers (`csrc/include/ozaki_mxp.h`, `ozaki_zmxp.h`, `ozaki_zsolver.h`)**:
-  - **Stage 1 (16-Bit Updates + FP64 Krylov IR)**: `N >= 2048` defaults to 2-byte resident `FP16`/`BF16` storage (retrying in FP32 storage if needed, while smaller matrices keep FP32 storage) for 16-bit trailing updates (`31.3 TFLOPS` at order 8192) + FP32 panels & diagonal overlay + CPU guarded `STRTRI`/`CTRTRI` + GPU TRSM-as-GEMM & GPU `LASWP` + 3M Karatsuba complex trailing (auto-guarded to 4M on Re/Im imbalance) + opt-in Metal 4.1 `FP8 E4M3` + FP64 GMRES-IR (LU) and preconditioned CG-IR (SPD/HPD Cholesky), targeting default scaled backward error $\eta \le 0.01$ (relaxed to $1/N$ for $N < 100$).
-  - **Stage 2 (Low-Modulus Ozaki-II IR, default `s = 10`)**: Reduced-modulus Ozaki-II trailing + FP64 (or guarded FP32 at low `s`) panels + FP64 iterative refinement (GMRES/CG Krylov for single RHS; stationary IR for multi-RHS) when 16-bit storage overflows or refinement stalls.
-  - **Stage 3 (Full-Precision Ozaki-II, `s = 16 / 18`)**: FP64 SME+NEON panels + GPU `DSYRK`/`ZHERK` + exact 1-based LAPACK `info`. Verified across extreme scaling (`10^±150`), interleaved wide exponents, ill-conditioned (`kappa = 10^12`), and singular/non-SPD matrices while preserving input `A` and the Cholesky strict upper triangle bit-for-bit.
-- **Self-Hosted 18-Core Heterogeneous `3 SME + 15 NEON` CPU BLAS (`csrc/sme/`)**:
-  - Public-API tiered QoS + contention-probe scheduling delivers **`1.46 TFLOPS`** (`4096³`) and **`1.29 TFLOPS`** (`8192³`) native FP64 `DGEMM` (`2.5–2.7×` Apple Accelerate) with zero static `Accelerate.framework` linkage—usable both as the solver panel engine and standalone via `backend="sme_neon"` on 512-bit SVL FP64 SME Macs. For the underlying M5 Pro cluster-shared SME characterization and thread-placement study, see our companion repository [Apple-M5-SME-Research](https://github.com/Heavy-YYMonster/Apple-M5-SME-Research).
+- **General BLAS `DGEMM`, Complex 2M `ZGEMM` & Batching**
+
+  Full `C <- alpha * op(A) * op(B) + beta * C` with exact single-rounding `alpha`, bit-exact integer IEEE-754 `beta * C0` (never reading `C0` when `beta == 0`), pre-write `NaN`/`Inf` protection, complex 2M Gaussian-CRT (automatic 4M fallback on Re/Im scale imbalance), GPU-batched micro-tiles (**`24×`** faster on `256 × 96³`), and `prepare_b` caching for repeated `A_i @ B` calls.
+
+- **Bit-Exact Subcubic FastMM (`0 bit diffs`)**
+
+  Exact modular arithmetic over $\mathbb{Z}/m_t\mathbb{Z}$ lets Strassen–Winograd and Smirnov algorithms add **13–19%** at orders `12K–16K` with zero floating-point stability loss. Under memory caps (`balanced` / `background` or `OZAKI_FASTMM_MEM_CAP_MB`), `AUTO` steps down smoothly across bit-identical workspace tiers.
+
+- **Three-Stage Adaptive Linear Solvers (`LU` / `Cholesky`, up to `32K`)**
+
+  Starts with fast 16-bit GPU trailing updates + FP64 Krylov iterative refinement (**Stage 1**), and automatically escalates to reduced-modulus (**Stage 2**) or full-precision Ozaki-II (**Stage 3**) when dynamic range or conditioning demands it—preserving caller `A` and the Cholesky strict upper triangle bit-for-bit.
+
+- **Self-Hosted `3 SME + 15 NEON` CPU BLAS**
+
+  Public-API tiered QoS + contention-probe scheduling delivers **`1.46` / `1.29 TFLOPS`** native FP64 `DGEMM` (`2.5–2.7×` Apple Accelerate) with zero static `Accelerate.framework` linkage—usable both as the solver panel engine and standalone via `backend="sme_neon"` on 512-bit SVL FP64 SME Macs. See our companion study [Apple-M5-SME-Research](https://github.com/Heavy-YYMonster/Apple-M5-SME-Research).
 
 ---
 
@@ -193,8 +208,16 @@ with MetalContext() as ctx:
   ```
 
 <details>
-<summary><strong>Detailed API Contracts (Solvers, Prepared-B, Zero-Copy NoCopy, Contiguous Fast Path)</strong></summary>
+<summary><strong>Detailed API &amp; Implementation Contracts (Solvers, FastMM Tiers, Zero-Copy NoCopy, Fast Path)</strong></summary>
 
+- **Three-Stage Solver Internals (`csrc/include/ozaki_mxp.h`, `ozaki_zmxp.h`, `ozaki_zsolver.h`)**:
+  - **Stage 1**: `N >= 2048` defaults to 2-byte resident `FP16`/`BF16` storage (retrying in FP32 storage if needed, while smaller matrices keep FP32 storage) for 16-bit trailing updates (`31.3 TFLOPS` at order 8192) + FP32 panels & diagonal overlay + CPU guarded `STRTRI`/`CTRTRI` + GPU TRSM-as-GEMM & GPU `LASWP` + 3M Karatsuba complex trailing (auto-guarded to 4M on Re/Im imbalance) + opt-in Metal 4.1 `FP8 E4M3` + FP64 GMRES-IR (LU) and preconditioned CG-IR (SPD/HPD Cholesky), targeting default scaled backward error $\eta \le 0.01$ (relaxed to $1/N$ for $N < 100$).
+  - **Stage 2 (default `s = 10`)**: Reduced-modulus Ozaki-II trailing + FP64 (or guarded FP32 at low `s`) panels + FP64 iterative refinement (GMRES/CG Krylov for single RHS; stationary IR for multi-RHS).
+  - **Stage 3 (`s = 16 / 18`)**: FP64 SME+NEON panels + GPU `DSYRK`/`ZHERK` + exact 1-based LAPACK `info`. Verified across extreme scaling (`10^±150`), interleaved wide exponents, ill-conditioned (`kappa = 10^12`), and singular/non-SPD matrices.
+- **FastMM Schemes & Memory Tiers (`csrc/include/ozaki_smirnov.h`)**:
+  - Implements **Strassen–Winograd `<2,2,2;7>`** (division-free, covers $m_0 = 256$ and all odd moduli), **pure-dyadic Smirnov `<3,3,6;40>`** (exact $/8 \bmod m_t$ for odd moduli with Winograd fallback for $m_0 = 256$), and **2-level `Winograd ⊗ Smirnov <6,6,12;280>`**. Under workspace caps, `AUTO` steps from full plan → Winograd fusion (Tier 1) → outer-blocked Winograd (Tier 2) → budgeted standard path (Tier 1C).
+- **Batched Micro-Tiles & Complex 2M (`tgid.z = B * s`)**:
+  - Native Row/ColMajor + 4-way real / 9-way complex transpose encoding, 2D tile swizzle, complex 2M Gaussian-CRT (`4k+1` moduli, `s = 18` default / `s = 15` throughput, `OZ_ZFLAG_IMBALANCED` 4M fallback at `s = 16`), and batched throughput of `0.89 / 1.57 / 2.18 TFLOPS` on `256 × {256³, 512³, 1024³}` (`23.8×` on `256 × 96³`).
 - **`solve_mxp` / `zlu_factor` / `zcholesky` / `zsolve`**:
   - `solve_mxp` selects the real or complex three-stage solver from input dtypes, accepts a 1D vector or 2D multi-RHS matrix (preserving shape and keeping caller arrays untouched), uses the lower triangle when `sym_pos=True`, and reports `stage_used`, `stage1_prec_used`, and `final_hpl_err`. Precision requests include `"auto"`, `"fp16"`, `"bf16"`, `"fp32"`, and `"fp8"`.
   - `zlu_factor` returns packed factors and 0-based pivots; `zcholesky` returns the lower factor with the original strict upper triangle preserved bit-for-bit; both return LAPACK `info` and a profile; `zsolve` runs Ozaki-II iterative refinement.

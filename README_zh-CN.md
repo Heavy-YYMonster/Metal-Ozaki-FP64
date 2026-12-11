@@ -71,26 +71,40 @@ OpenBLAS 劫持与 MLX 扩展用法详见[生态集成：零代码 BLAS 劫持�
 
 - **精度工作点**：在 4096 阶 64 点实数精确真值审计中，`s = 16` 在均匀分布输入上达到 `0 ULP`、指数离散度 `φ ≤ 0.5` 时为 `≤ 1 ULP`、`φ = 2` 时为 `≤ 7 ULP`；在 1024 阶 64 点复数精确审计（[`results/m5_pro_phase5_zgemm_ecosystem.md`](results/m5_pro_phase5_zgemm_ecosystem.md)）中，复数 2M `s = 18` 在均匀平衡输入上达到 `0 ULP`。更宽指数跨度的输入可提高 `s`（实数最高 `24` / 复数 2M 最高 `22`）或交由求解器升级处理。
 
-| 负载 | 形状与配置 | 等效 FP64 吞吐 | 关键指标 / 加速比 |
+| 负载 | 配置 | 等效 FP64 | 关键指标 / 加速比 |
 | --- | --- | ---: | --- |
-| **实数 `DGEMM`（Ozaki-II）** | `8192³ s=16` / `s=14` | **`3.57`** / **`4.06 TFLOPS`** | 占 `60.38/s` INT8 上限 **95% / 94%**（`6.9× / 7.8×` Acc.，`2.1× / 2.4×` CPU 上限 `1.68`） |
-| **实数 `DGEMM`（Ozaki-II）** | `4096³ s=16` / `s=14` | **`3.33`** / **`3.78 TFLOPS`** | 占 INT8 上限 **88% / 88%**（`6.1× / 6.9×` Acc.） |
-| **实数 `DGEMM`（大 `s`）** | `8192³ s=18` / `s=20` / `s=24` | **`3.16` / `2.80` / `2.33 TFLOPS`** | 占 INT8 上限 **94% / 93% / 93%**（`s=20` 为 CPU 上限的 `1.7×`） |
-| **复数 `ZGEMM 2M`** | `8192³ s=18` / `s=16` | **`6.20`** / **`6.92 TFLOPS`** | 占 `2×60.38/s` 上限 **92% / 92%**（较 4M `s=16` `3.51 TFLOPS` 达 `1.97×`） |
-| **亚立方 FastMM（实数 `s=16`）** | `8192` / `12K` / `16K`（`AUTO`） | **`3.78` / `3.87` / `3.82 TFLOPS`** | 较标准 Ozaki-II（12K 起外层分块）**`1.05×` / `1.15×` / `1.17×`**，**`0 bit diffs`** |
-| **亚立方 FastMM（`s=14` / `Z2M`）** | `16K s=14`（`Winograd`） / `Z2M 12K s=18` | **`4.43`** / **`6.78 TFLOPS`** | 较分块标准 **`1.16×` / `1.19×`**（`Z2M 16K s=18`：`6.63 TFLOPS`，`1.13×`），**`0 diffs`** |
-| **亚立方 FastMM（`balanced`，`16K`）** | 实数 `s=16` / `Z2M s=18` | **`3.44`** / **`6.23 TFLOPS`** | 较标准路径 **`1.05×` / `1.06×`**，工作区 `13.3` / `11.6 GiB`（为 `performance` 的 `90%` / `94%`），**`0 diffs`** |
-| **18 核 CPU `SME+NEON`** | `4096³` / `8192³` FP64 | **`1.46`** / **`1.29 TFLOPS`** | `2.7× / 2.5×` Accelerate（`0.55 / 0.52`）；`1.7× / 1.6×` 18 线程 OpenBLAS（`0.87 / 0.82`） |
-| **实数 `16K` LU（单右端、良态）** | Stage 1 `AUTO/FP16`（Stage 2 `s=8` / Stage 3） | **`9.14 TFLOPS`**（`3.82` / `2.44`） | **`20×`** 分块 Acc.（`0.46`）、**`16×`** OB（`0.56`）、**`10.7×`** SME+NEON（`0.85`） |
-| **实数 `16K` Cholesky（单右端、良态）** | Stage 1 `AUTO/BF16`（Stage 2 `s=9` / Stage 3） | **`10.86 TFLOPS`**（`3.60` / `2.51`） | **`23×`** 分块 Acc.（`0.47`）、**`19×`** OB（`0.59`）、**`14.0×`** SME+NEON（`0.78`） |
-| **复数 `16K` LU（单右端、良态）** | Stage 1 `AUTO/FP16`（Stage 2 `s=8` / Stage 3） | **`13.64 TFLOPS`**（`7.00` / `3.81`） | **`27×`** Acc.（`0.51`）、**`22×`** OB（`0.61`）、**`11.2×`** SME+NEON（`1.21`） |
-| **复数 `16K` Cholesky（单右端、良态）** | Stage 1 `AUTO/FP16`（Stage 2 `s=8` / Stage 3） | **`16.18 TFLOPS`**（`6.55` / `3.71`） | **`32×`** Acc.（`0.50`）、**`27×`** OB（`0.59`）、**`16.1×`** SME+NEON（`1.00`）；四种求解器均满足 `η ≤ 4.7e-3`，`balanced` 下 Stage 1 保留 `90–95%`，基准中的 Stage 2 使用 `s = 8`（实数 Cholesky 为 `s = 9`），而 API 默认值为 `s = 10` |
-| **双域能效（`8192³`，60 秒）** | Ozaki-II `s=16` / `s=14` | **`68.8` / `81.4 GFLOP/J`** SoC | `s=16` 较 Acc. 为 `3.4×` SoC；GPU 整机 SMC **`35.6` / `41.6 GFLOP/J`** |
+| **实数 `DGEMM`** | `8192³`, `s=16` (`s=14`) | **`3.57`** (`4.06`) TFLOPS | **95%** INT8 上限 · **`6.9×`** Acc. · **`2.1×`** CPU 上限 |
+| **复数 `ZGEMM 2M`** | `8192³`, `s=18` (`s=16`) | **`6.20`** (`6.92`) TFLOPS | **92%** INT8 上限 · **`1.97×`** vs 4M |
+| **亚立方 FastMM** | `12K–16K`, `s=16` / `Z2M s=18` | **`3.87` / `6.78`** TFLOPS | **`+13–19%`** 较标准路径（12K 起分块）· **`0 bit diffs`** |
+| **CPU `SME+NEON`** | `4096³` / `8192³` FP64 | **`1.46` / `1.29`** TFLOPS | **`2.7×` / `2.5×`** Acc. · **`1.7×` / `1.6×`** OB |
+| **实数 `16K` LU** | Stage 1 (`FP16`, 1 RHS) | **`9.14`** TFLOPS | **`20×`** Acc. · **`16×`** OB · **`10.7×`** SME+NEON |
+| **实数 `16K` Cholesky** | Stage 1 (`BF16`, 1 RHS) | **`10.86`** TFLOPS | **`23×`** Acc. · **`19×`** OB · **`14.0×`** SME+NEON |
+| **复数 `16K` LU / Chol** | Stage 1 (`FP16`, 1 RHS) | **`13.64` / `16.18`** TFLOPS | **`27×` / `32×`** Acc. · **`11.2×` / `16.1×`** SME+NEON |
+| **SoC 能效（`8192³`）** | 60 秒, `s=16` (`s=14`) | **`68.8`** (`81.4`) GFLOP/J | `s=16` 下较 Acc. **`3.4×`** SoC 能效 |
 
-缩写说明：`Acc. = Apple Accelerate`，`OB = 18 线程 OpenBLAS（VORTEX）`。
+缩写说明：`Acc. = Apple Accelerate`，`OB = 18 线程 OpenBLAS（VORTEX）`。四种 `16K` 良态求解器均满足 `η ≤ 4.7e-3`，且默认 `balanced` 档位保留 `90–95%` 的 Stage 1 吞吐。
 
 <details>
-<summary><strong>多右端项（16K / 32K）与工作区回收校准（64 GiB M5 Pro）</strong></summary>
+<summary><strong>完整基准拆解（4096³、大 s、balanced FastMM、Stage 2/3、多右端项与内存回收）</strong></summary>
+
+#### 补充 GEMM、FastMM、求解器阶段与整机能效
+
+| 负载 | 形状与配置 | 等效 FP64 吞吐 | 关键指标 / 加速比 |
+| --- | --- | ---: | --- |
+| **实数 `DGEMM`（`4096³`）** | `s=16` / `s=14` | **`3.33`** / **`3.78 TFLOPS`** | 占 `60.38/s` INT8 上限 **88% / 88%**（`6.1× / 6.9×` Acc.） |
+| **实数 `DGEMM`（大 `s`）** | `8192³ s=18` / `s=20` / `s=24` | **`3.16` / `2.80` / `2.33 TFLOPS`** | 占 INT8 上限 **94% / 93% / 93%**（`s=20` 为 CPU 上限 `1.68` 的 `1.7×`） |
+| **亚立方 FastMM（实数 `s=16`）** | `8192` / `12K` / `16K`（`AUTO`） | **`3.78` / `3.87` / `3.82 TFLOPS`** | 较标准 Ozaki-II（12K 起外层分块）**`1.05×` / `1.15×` / `1.17×`**，`0 bit diffs` |
+| **亚立方 FastMM（`s=14` / `Z2M`）** | `16K s=14`（`Winograd`） / `Z2M 12K` / `16K s=18` | **`4.43`** / **`6.78`** / **`6.63 TFLOPS`** | 较外层分块标准 **`1.16×` / `1.19×` / `1.13×`**（`12K s=14`：`4.40`，`1.15×`），`0 diffs` |
+| **亚立方 FastMM（`balanced`，`16K`）** | 实数 `s=16` / `Z2M s=18` | **`3.44`** / **`6.23 TFLOPS`** | 较标准路径 **`1.05×` / `1.06×`**，工作区 `13.3` / `11.6 GiB`（`performance` 的 `90%` / `94%`），`0 diffs` |
+| **实数 `16K` LU（Stage 2 / 3）** | Stage 2 `s=8` / Stage 3 `s=16` | **`3.82`** / **`2.44 TFLOPS`** | 对照分块 Acc.（`0.46`）、OB（`0.56`）、SME+NEON（`0.85`） |
+| **实数 `16K` Cholesky（Stage 2 / 3）** | Stage 2 `s=9` / Stage 3 `s=16` | **`3.60`** / **`2.51 TFLOPS`** | 对照分块 Acc.（`0.47`）、OB（`0.59`）、SME+NEON（`0.78`） |
+| **复数 `16K` LU（Stage 2 / 3）** | Stage 2 `s=8` / Stage 3 `s=18` | **`7.00`** / **`3.81 TFLOPS`** | 对照 Acc.（`0.51`）、OB（`0.61`）、SME+NEON（`1.21`） |
+| **复数 `16K` Cholesky（Stage 2 / 3）** | Stage 2 `s=8` / Stage 3 `s=18` | **`6.55`** / **`3.71 TFLOPS`** | 对照 Acc.（`0.50`）、OB（`0.59`）、SME+NEON（`1.00`） |
+| **整机 SMC 能效（`8192³`）** | 60 秒, `s=16` / `s=14` | **`35.6` / `41.6 GFLOP/J`** | 对应 SoC 封装 **`68.8` / `81.4 GFLOP/J`** |
+
+注：上述基准中的 Stage 2 使用 `s = 8`（实数 Cholesky 为 `s = 9`），而 API 默认值为 `s = 10`；`4096³` / `8192³` DGEMM 的 CPU 对照为 Accelerate `0.55 / 0.52`、18 线程 OpenBLAS `0.87 / 0.82`，复数 4M `8192³ s=16` 为 `3.51 TFLOPS`。
+
+#### 多右端项（16K / 32K）与工作区回收校准（64 GiB M5 Pro）
 
 2 字节驻留求解器以每组 4 个右端项进行精化，组内共享因子与矩阵读取。下表给出发布版复测中包含分解与精化的端到端求解中位耗时（单位：秒）；逐列对照组只关闭了 4 右端项分组，其余代码完全相同。
 
@@ -112,20 +126,21 @@ OpenBLAS 劫持与 MLX 扩展用法详见[生态集成：零代码 BLAS 劫持�
 
 ## 核心能力
 
-- **通用 BLAS `DGEMM`、复数 2M `ZGEMM` 与微瓦片批处理**：
-  - 完整支持 `C <- alpha * op(A) * op(B) + beta * C`，采用单次舍入 `alpha`、逐位精确整数 IEEE-754 `beta * C0`（`beta == 0` 时从不读取 `C0`）、原生 Row/ColMajor 与 4 种实数 / 9 种复数转置布局、二维瓦片重排（swizzle）与写前非有限值检测。
-  - 复数 `ZGEMM` 默认采用 **2M Gaussian-CRT**（`4k+1` 模数上的 `2s` 次模 INT8 GEMM，FP64 默认 `s = 18` / 吞吐档 `s = 15`），并在片上实时监测实虚部尺度失衡（`OZ_ZFLAG_IMBALANCED`），必要时自动无缝回退至 **4M 实虚拆分**（`s = 16`）。
-  - **GPU 批处理微瓦片（`tgid.z = B * s`）** 在 `256 × 96³` 上比逐次调用快 **`24×`**（`23.8×`；`256 × {256³, 512³, 1024³}` 上达 `0.89 / 1.57 / 2.18 TFLOPS`）；`prepare_b` 为重复 `A_i @ B` 调用缓存 GPU 编码后的 `B` 平面。
-- **逐位精确有限环亚立方 FastMM（`csrc/include/ozaki_smirnov.h`，`0 bit diffs`）**：
-  - 在有限环 $\mathbb{Z}/m_t\mathbb{Z}$ 上余数算术完全精确，只要全部标量除数在模 $m_t$ 下可逆，双线性快速矩阵乘法恒等式严格成立，不存在任何数值稳定性损失。
-  - 实现了 **Strassen–Winograd `<2,2,2;7>`**（免除法，覆盖 $m_0 = 256$ 与全部奇模数）、**纯二进 Smirnov `<3,3,6;40>`**（针对奇模数精确 $/8 \bmod m_t$，偶模数 $m_0 = 256$ 自动回退 Winograd），以及 **两级组合 `Winograd ⊗ Smirnov <6,6,12;280>`**，在 `12K–16K` 阶提速 **13–19%**（`12K s=14` Smirnov：`4.40 TFLOPS`，`1.15×`；`12K s=16` Smirnov：`3.87 TFLOPS`，`1.15×`；`16K s=14` Winograd：`4.43 TFLOPS`，`1.16×`；`16K s=16` Winograd：`3.82 TFLOPS`，`1.17×`；复数 2M `12K / 16K s=18`：`6.78 / 6.63 TFLOPS`，`1.19× / 1.13×`）。
-  - 工作区受限时（`balanced`/`background` 档位或 `OZAKI_FASTMM_MEM_CAP_MB`），`AUTO` 会逐级降至 Winograd 融合（Tier 1）、外层分块 Winograd（Tier 2），最终交给受预算约束的标准路径（Tier 1C），每一级均逐位相同。
-- **三阶段自适应精度实数与复数线性求解器（`csrc/include/ozaki_mxp.h`、`ozaki_zmxp.h`、`ozaki_zsolver.h`）**：
-  - **Stage 1（16 位更新 + FP64 Krylov 迭代精化）**：`N >= 2048` 默认采用 2 字节驻留 `FP16`/`BF16` 存储（必要时回退至 FP32 存储重试，较小矩阵保留 FP32 存储）执行 16 位尾矩阵更新（8192 阶 `31.3 TFLOPS`）+ FP32 面板与对角线覆盖层 + CPU 受保护 `STRTRI`/`CTRTRI` + GPU TRSM-as-GEMM 与 GPU `LASWP` + 3M Karatsuba 复数尾更新（实虚部失衡时自动回退 4M）+ 可选 Metal 4.1 `FP8 E4M3` + FP64 GMRES-IR（LU）与预条件 CG-IR（SPD/HPD Cholesky），默认缩放后向误差目标 $\eta \le 0.01$（$N < 100$ 时放宽至 $1/N$）。
-  - **Stage 2（少模数 Ozaki-II 迭代精化，默认 `s = 10`）**：当 16 位存储溢出或精化停滞时，切换低模数 Ozaki-II 尾更新 + FP64（或低 `s` 下的受保护 FP32）面板 + FP64 迭代精化（单右端采用 GMRES/CG Krylov，多右端采用定常迭代精化）。
-  - **Stage 3（全精度 Ozaki-II，`s = 16 / 18`）**：FP64 SME+NEON 面板 + GPU `DSYRK`/`ZHERK` + 精确 1 起始 LAPACK `info`。已通过极端缩放（`10^±150`）、交错宽指数、高条件数（`kappa = 10^12`）与奇异/非正定矩阵测试，输入 `A` 与 Cholesky 严格上三角按位不变。
-- **自托管 18 核异构 `3 SME + 15 NEON` CPU BLAS（`csrc/sme/`）**：
-  - 默认纯公开 API 分级 QoS + 竞争探测调度实现 **`1.46 TFLOPS`**（`4096³`）与 **`1.29 TFLOPS`**（`8192³`）原生 FP64 `DGEMM`（Apple Accelerate 的 `2.5–2.7×`），零静态 `Accelerate.framework` 链接——既驱动求解器面板分解，也可在支持 512-bit SVL FP64 SME 的 Mac 上通过 `backend="sme_neon"` 作为独立原生 FP64 CPU BLAS 使用。底层 M5 Pro 簇共享 SME 架构表征与线程调度研究详见姊妹仓库 [Apple-M5-SME-Research](https://github.com/Heavy-YYMonster/Apple-M5-SME-Research)。
+- **通用 BLAS `DGEMM`、复数 2M `ZGEMM` 与批处理**
+
+  完整支持 `C <- alpha * op(A) * op(B) + beta * C`，提供单次舍入 `alpha`、逐位精确整数 IEEE-754 `beta * C0`（`beta == 0` 时从不读 `C0`）、写前 `NaN`/`Inf` 保护、复数 2M Gaussian-CRT（实虚失衡自动回退 4M）、GPU 微瓦片批处理（`256 × 96³` 提速 **`24×`**）以及面向重复 `A_i @ B` 调用的 `prepare_b` 缓存。
+
+- **逐位精确亚立方 FastMM（`0 bit diffs`）**
+
+  借助有限环 $\mathbb{Z}/m_t\mathbb{Z}$ 上的精确模算术，Strassen–Winograd 与 Smirnov 算法可在 `12K–16K` 阶提速 **13–19%** 且零浮点稳定性损失；在内存上限下（`balanced` / `background` 或 `OZAKI_FASTMM_MEM_CAP_MB`），`AUTO` 会沿逐位一致的阶梯平滑降级。
+
+- **三阶段自适应线性求解器（`LU` / `Cholesky`，最高支持 `32K`）**
+
+  默认采用高速 16 位 GPU 尾更新 + FP64 Krylov 迭代精化（**Stage 1**），遇到宽指数范围或病态系统时自动升级至低模数（**Stage 2**）或全精度 Ozaki-II（**Stage 3**），并按位保留调用方输入 `A` 与 Cholesky 严格上三角。
+
+- **自托管 `3 SME + 15 NEON` CPU BLAS**
+
+  纯公开 API 分级 QoS + 竞争探测调度实现 **`1.46` / `1.29 TFLOPS`** 原生 FP64 `DGEMM`（Apple Accelerate 的 `2.5–2.7×`），零静态 `Accelerate.framework` 链接——既驱动求解器面板分解，也可在 512-bit SVL FP64 SME Mac 上通过 `backend="sme_neon"` 独立调用。详见姊妹研究仓库 [Apple-M5-SME-Research](https://github.com/Heavy-YYMonster/Apple-M5-SME-Research)。
 
 ---
 
@@ -193,8 +208,16 @@ with MetalContext() as ctx:
   ```
 
 <details>
-<summary><strong>详细 API 契约（求解器、Prepared-B、零拷贝 NoCopy、连续快速路径）</strong></summary>
+<summary><strong>详细 API 与实现契约（三阶段求解器、FastMM 阶梯、零拷贝 NoCopy、连续快速路径）</strong></summary>
 
+- **三阶段求解器内部机制（`csrc/include/ozaki_mxp.h`、`ozaki_zmxp.h`、`ozaki_zsolver.h`）**：
+  - **Stage 1**：`N >= 2048` 默认采用 2 字节驻留 `FP16`/`BF16` 存储（必要时回退 FP32 存储重试，较小矩阵保留 FP32 存储）执行 16 位尾更新（8192 阶 `31.3 TFLOPS`）+ FP32 面板与对角覆盖层 + CPU 受保护 `STRTRI`/`CTRTRI` + GPU TRSM-as-GEMM 与 GPU `LASWP` + 3M Karatsuba 复数尾更新（实虚失衡自动回退 4M）+ 可选 Metal 4.1 `FP8 E4M3` + FP64 GMRES-IR（LU）与预条件 CG-IR（SPD/HPD Cholesky），默认缩放后向误差目标 $\eta \le 0.01$（$N < 100$ 时放宽至 $1/N$）。
+  - **Stage 2（默认 `s = 10`）**：低模数 Ozaki-II 尾更新 + FP64（或低 `s` 下受保护 FP32）面板 + FP64 迭代精化（单右端采用 GMRES/CG Krylov，多右端采用定常迭代精化）。
+  - **Stage 3（`s = 16 / 18`）**：FP64 SME+NEON 面板 + GPU `DSYRK`/`ZHERK` + 精确 1 起始 LAPACK `info`。已验证极端缩放（`10^±150`）、交错宽指数、高条件数（`kappa = 10^12`）与奇异/非正定矩阵。
+- **FastMM 方案与内存降级阶梯（`csrc/include/ozaki_smirnov.h`）**：
+  - 实现 **Strassen–Winograd `<2,2,2;7>`**（免除法，覆盖 $m_0 = 256$ 与全部奇模数）、**纯二进 Smirnov `<3,3,6;40>`**（奇模数精确 $/8 \bmod m_t$，偶模数 $m_0 = 256$ 自动回退 Winograd）与 **两级组合 `Winograd ⊗ Smirnov <6,6,12;280>`**。工作区受限时，`AUTO` 按完整方案 → Winograd 融合（Tier 1）→ 外层分块 Winograd（Tier 2）→ 预算标准路径（Tier 1C）逐级降级。
+- **微瓦片批处理与复数 2M（`tgid.z = B * s`）**：
+  - 原生 Row/ColMajor + 4 种实数 / 9 种复数转置布局、二维瓦片重排（swizzle）、复数 2M Gaussian-CRT（`4k+1` 模数，默认 `s = 18` / 吞吐档 `s = 15`，`OZ_ZFLAG_IMBALANCED` 触发 4M `s = 16` 回退），批处理在 `256 × {256³, 512³, 1024³}` 上达 `0.89 / 1.57 / 2.18 TFLOPS`（`256 × 96³` 为 `23.8×`）。
 - **`solve_mxp` / `zlu_factor` / `zcholesky` / `zsolve`**：
   - `solve_mxp` 根据输入数据类型自动选择实数或复数三阶段求解器，支持一维向量或二维多右端矩阵（保持形状且不改动调用方输入数组）；`sym_pos=True` 时使用下三角作为有效输入；诊断信息返回 `stage_used`、`stage1_prec_used` 与 `final_hpl_err`，精度请求支持 `"auto"`、`"fp16"`、`"bf16"`、`"fp32"` 与 `"fp8"`。
   - `zlu_factor` 返回压缩因子与 0 起始主元索引；`zcholesky` 返回下三角因子并按位保留原始严格上三角；两者均提供 LAPACK `info` 与耗时剖析；`zsolve` 采用 Ozaki-II 迭代精化。
