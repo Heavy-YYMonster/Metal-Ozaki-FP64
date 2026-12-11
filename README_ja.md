@@ -87,7 +87,15 @@ ctx.trim_workspace()
 # ノートブック終了時に ctx.close() を呼び出して解放
 ```
 
-- **メモリとプロファイル切替**：作業領域は初回使用時に遅延確保され、既定の `balanced` プロファイルでは各呼び出し後に `>= 1 GiB` のアイドル領域が自動解放されます（大きなキャッシュを保持し続けるのは未クローズの `performance` コンテキストのみです）。一時的に最高速で実行する場合は `with MetalContext(profile="performance") as fast_ctx:` を使用してください（ブロック終了時に自動解放）。プロセス全体の CPU コア予算（`OZAKI_RESOURCE_PROFILE`、`OZAKI_CPU_MAX_THREADS`、`OZAKI_SME_SCHEDULER`）を変更する場合は、Cell 1 で初回 CPU 呼び出し前に `os.environ[...]` を設定してください（以降の変更にはカーネル再起動が必要です）。
+```python
+# Cell 3 — 一時的に最高速で実行（performance プロファイル；通常の Python スクリプトでも同様）
+# with ブロック終了時に作業領域キャッシュを自動解放し、外側の ctx と重複占有しません
+with MetalContext(profile="performance") as fast_ctx:
+    C_fast = fast_ctx.gemm(A, B)
+    x_fast = fast_ctx.solve_mxp(H, b, sym_pos=True)
+```
+
+- **再利用・メモリ・プロセス全体の設定**：`MetalContext` の作成時には Metal シェーダパイプラインが初期化されるため、ループ内で毎回作り直さず 1 つのコンテキストを再利用してください。作業領域は初回使用時に遅延確保され、既定の `balanced` プロファイルでは各呼び出し後に `>= 1 GiB` のアイドル領域が自動解放されます（大きなキャッシュを保持し続けるのは未クローズの `performance` コンテキストのみです）。プロセス全体の CPU コア予算（`OZAKI_RESOURCE_PROFILE`、`OZAKI_CPU_MAX_THREADS`、`OZAKI_SME_SCHEDULER`）を変更する場合は、Cell 1 で初回 CPU 呼び出し前に `os.environ[...]` を設定してください（以降の変更にはカーネル再起動が必要です）。
 - **Jupyter でのコード変更不要 BLAS インターポーズ**：macOS の `DYLD_INSERT_LIBRARIES` はプロセス起動時に読み込まれるため、非 SIP 環境の Python（venv / uv / conda / Homebrew）から `metal-ozaki-run --s 16 -- python -m jupyter lab` で起動してください。
 
 ---

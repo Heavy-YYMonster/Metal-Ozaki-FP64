@@ -85,7 +85,15 @@ ctx.trim_workspace()
 # 结束实验后调用 ctx.close() 释放上下文
 ```
 
-- **内存与临时切档位**：工作区按需懒分配，默认 `balanced` 档位每次调用结束后会自动释放 `>= 1 GiB` 的空闲工作区（仅未关闭的 `performance` 上下文会长期保留大缓存）。临时冲刺满速可用 `with MetalContext(profile="performance") as fast_ctx:`（退出即释放，不与外层 `ctx` 叠加）；如需修改进程级 CPU 线程预算（`OZAKI_RESOURCE_PROFILE`、`OZAKI_CPU_MAX_THREADS`、`OZAKI_SME_SCHEDULER`），请在 Cell 1 首次调用 CPU 后端前设置 `os.environ[...]`（之后修改需重启 Kernel）。
+```python
+# Cell 3 — 临时冲刺满速（performance 档位，普通 Python 脚本用法相同）
+# 离开 with 块时自动释放工作区缓存，不与外层 ctx 叠加
+with MetalContext(profile="performance") as fast_ctx:
+    C_fast = fast_ctx.gemm(A, B)
+    x_fast = fast_ctx.solve_mxp(H, b, sym_pos=True)
+```
+
+- **复用、内存与进程级设置**：创建 `MetalContext` 会初始化 Metal 着色器管线，请复用同一个上下文（避免在循环内反复新建）。工作区按需懒分配，默认 `balanced` 档位每次调用结束后会自动释放 `>= 1 GiB` 的空闲工作区（仅未关闭的 `performance` 上下文会长期保留大缓存）。如需修改进程级 CPU 线程预算（`OZAKI_RESOURCE_PROFILE`、`OZAKI_CPU_MAX_THREADS`、`OZAKI_SME_SCHEDULER`），请在 Cell 1 首次调用 CPU 后端前设置 `os.environ[...]`（之后修改需重启 Kernel）。
 - **在 Jupyter 里零代码劫持 BLAS**：因为 macOS 的 `DYLD_INSERT_LIBRARIES` 仅在进程启动时生效，请从终端用非系统 SIP Python（venv / uv / conda / Homebrew）启动：`metal-ozaki-run --s 16 -- python -m jupyter lab`。
 
 ---

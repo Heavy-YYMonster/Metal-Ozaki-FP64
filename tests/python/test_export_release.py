@@ -129,9 +129,20 @@ def test_export_release_clean_pass_and_atomic_replace_on_valid_tree(tmp_path: Pa
         ).splitlines()
         if line.endswith(".tex")
     ]
-    expected_tar_files = sorted(["README.md", "main.bbl", "main.tex", "refs.bib"] + head_fig_paths)
+    expected_tar_entries = sorted(
+        (["figures"] if head_fig_paths else []) + ["main.bbl", "main.tex"] + head_fig_paths
+    )
     with tarfile.open(tar_path, "r:gz") as tf:
-        assert sorted(tf.getnames()) == expected_tar_files
+        members = tf.getmembers()
+        names = [m.name for m in members]
+        assert sorted(names) == expected_tar_entries
+        if head_fig_paths:
+            fig_dir_idx = names.index("figures")
+            assert members[fig_dir_idx].isdir()
+            assert members[fig_dir_idx].mode == 0o755
+            for fig_rel in head_fig_paths:
+                assert fig_dir_idx < names.index(fig_rel)
+        assert all(m.mtime > 0 for m in members)
     assert _leftover_staging_entries(out_parent) == []
 
     # Existing output without --clean must fail and keep existing sentinel untouched.
@@ -791,15 +802,18 @@ def test_arxiv_tarball_includes_figures_tex_deterministically(tmp_path: Path) ->
     import io
 
     with tarfile.open(fileobj=io.BytesIO(payload1), mode="r:gz") as tf:
-        names = tf.getnames()
+        members = tf.getmembers()
+        names = [m.name for m in members]
     assert names == [
-        "README.md",
+        "figures",
         "figures/fig1_head.tex",
         "figures/fig2_arch.tex",
         "main.bbl",
         "main.tex",
-        "refs.bib",
     ]
+    assert members[0].isdir() and members[0].mode == 0o755
+    assert all(m.mtime > 0 for m in members)
+    assert "README.md" not in names and "refs.bib" not in names
 
 
 def test_scan_text_file_allows_ai_disclosure_only_in_main_tex_acknowledgments(

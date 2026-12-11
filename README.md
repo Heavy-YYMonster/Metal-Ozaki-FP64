@@ -85,7 +85,15 @@ ctx.trim_workspace()
 # Call `ctx.close()` when finished with the notebook
 ```
 
-- **Memory & switching profiles**: Workspaces are allocated lazily on first use, and the default `balanced` profile automatically releases idle workspaces `>= 1 GiB` after each call (only unclosed `performance` contexts retain large caches). To burst temporarily without stacking caches, use `with MetalContext(profile="performance") as fast_ctx:`. To change the process-wide CPU core budget (`OZAKI_RESOURCE_PROFILE`, `OZAKI_CPU_MAX_THREADS`, `OZAKI_SME_SCHEDULER`), set `os.environ[...]` in Cell 1 before the first CPU call (restart the kernel to change it later).
+```python
+# Cell 3 — temporary full-speed burst (works the same in Python scripts)
+# Releases the performance workspace on exit without stacking onto `ctx`
+with MetalContext(profile="performance") as fast_ctx:
+    C_fast = fast_ctx.gemm(A, B)
+    x_fast = fast_ctx.solve_mxp(H, b, sym_pos=True)
+```
+
+- **Reuse, memory & process-wide settings**: Creating a `MetalContext` initializes Metal shader pipelines, so reuse one context across calls rather than creating a new one inside a loop. Workspaces are allocated lazily on first use, and the default `balanced` profile automatically releases idle workspaces `>= 1 GiB` after each call (only unclosed `performance` contexts retain large caches). To change the process-wide CPU core budget (`OZAKI_RESOURCE_PROFILE`, `OZAKI_CPU_MAX_THREADS`, `OZAKI_SME_SCHEDULER`), set `os.environ[...]` in Cell 1 before the first CPU call (restart the kernel to change it later).
 - **Zero-code BLAS interposition in Jupyter**: Because macOS `DYLD_INSERT_LIBRARIES` is read at process startup, launch Jupyter from a non-SIP Python (venv / uv / conda / Homebrew) via `metal-ozaki-run --s 16 -- python -m jupyter lab`.
 
 ---
