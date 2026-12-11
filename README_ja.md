@@ -18,43 +18,38 @@ arXiv プレプリント（リンク公開予定） · [論文 LaTeX ソース](
 
 ## クイックスタート
 
-**動作要件：** Apple Silicon 搭載 Mac（macOS）、Xcode Command Line Tools（`clang`）、Python 3.11 以上。
+**動作要件：** Apple Silicon 搭載 Mac（macOS）、Xcode Command Line Tools（`clang`）、Python 3.11 以上（Homebrew 不要）。
 
 ### 1. インストールと環境確認
-
-GitHub から直接インストールできます。PEP 517 ビルドがネイティブ C11/Metal ライブラリを自動コンパイルし、Homebrew 実行時依存なしで `metal_ozaki/_native/` 配下に同梱します。
 
 ```bash
 python -m pip install "git+https://github.com/Heavy-YYMonster/Metal-Ozaki-FP64.git"
 metal-ozaki-doctor
 ```
 
-### 2. Python クイックスタート（FP64 GEMM & 適応型線形ソルバー）
+### 2. Python スクリプト（FP64 GEMM & 適応型線形ソルバー）
+
+フル機能（`DGEMM`/`ZGEMM`、ビット完全一致 `gemm_fastmm`、3 段階 `solve_mxp` ソルバー）を使う場合は `MetalContext` を利用します。
 
 ```python
 import numpy as np
 from metal_ozaki import MetalContext
 
 rng = np.random.default_rng(0)
-n = 1024
-A = rng.standard_normal((n, n))
-B = rng.standard_normal((n, n))
-H = A.T @ A + n * np.eye(n)  # 対称正定値行列
-b = rng.standard_normal(n)
+A, B = rng.standard_normal((1024, 1024)), rng.standard_normal((1024, 1024))
+H, b = A.T @ A + 1024 * np.eye(1024), rng.standard_normal(1024)
 
 with MetalContext() as ctx:
-    C = ctx.gemm(A, B)                                              # FP64 DGEMM（既定 s=16）
-    x, info = ctx.solve_mxp(H, b, sym_pos=True, return_info=True)   # 3 段階適応型ソルバー
+    C = ctx.gemm(A, B)                                            # FP64 DGEMM（既定 s=16）
+    x, info = ctx.solve_mxp(H, b, sym_pos=True, return_info=True) # 3 段階適応型ソルバー
     print(f"stage={info['stage_used']}, hpl_err={info['final_hpl_err']:.2e}")
 ```
 
-- M5+ 環境では、`AUTO` が `2MNK >= 2×512³` の演算を自動的に Metal GPU へ割り当てます（M1–M4 で GPU 経路を明示的に試す場合は `backend="metal"` を指定してください）。
-- 大規模行列（`12K–16K+`）では、`ctx.gemm_fastmm(A, B, algo="auto")` によりビット完全一致の亜立方乗算を明示的に選択でき、必要に応じて `ctx.trim_workspace()` でキャッシュ済み Metal バッファを即座に解放できます。
-- そのまま実行可能なサンプルコードは [`examples/quickstart.py`](examples/quickstart.py)（Python）および [`examples/quickstart_c.c`](examples/quickstart_c.c)（C11）にあります。
+その他の実行例：[`examples/quickstart.py`](examples/quickstart.py)（Python）· [`examples/quickstart_c.c`](examples/quickstart_c.c)（C11）。
 
 ### 3. 既存の NumPy / SciPy をコード変更なしで高速化
 
-Accelerate にリンクされた既存の NumPy / SciPy の `DGEMM` / `ZGEMM` ワークロードを、ソースコード変更なしで高速化できます。
+Accelerate にリンクされた既存の NumPy / SciPy の `DGEMM` / `ZGEMM` 呼び出し（`A @ B`、`np.matmul`）をコード変更なしでフックします（線形ソルバーと `gemm_fastmm` は上記 `MetalContext` API を使用してください）。
 
 ```bash
 metal-ozaki-run --s 16 -- python your_script.py
@@ -64,6 +59,36 @@ metal-ozaki-run --performance --s 16 -- python your_script.py
 ```
 
 OpenBLAS 向けインターポーズや MLX 統合の詳細は[エコシステム統合：コード変更不要の BLAS インターポーズと MLX 拡張](#エコシステム統合コード変更不要の-blas-インターポーズと-mlx-拡張)をご参照ください。
+
+### 4. Jupyter Notebook / 対話環境での利用
+
+```python
+# Cell 1 — 初回インストール（完了後カーネルを再起動）
+# %pip install "git+https://github.com/Heavy-YYMonster/Metal-Ozaki-FP64.git"
+
+import numpy as np
+from metal_ozaki import MetalContext
+
+# セル間で 1 つのコンテキストを再利用（既定の balanced でブラウザ・OS の応答性を維持）
+ctx = MetalContext()
+```
+
+```python
+# Cell 2 — Metal シェーダを再初期化せずに GEMM と求解を実行
+rng = np.random.default_rng(0)
+A, B = rng.standard_normal((1024, 1024)), rng.standard_normal((1024, 1024))
+H, b = A.T @ A + 1024 * np.eye(1024), rng.standard_normal(1024)
+
+C = ctx.gemm(A, B)                     # FP64 DGEMM（既定 s=16）
+x = ctx.solve_mxp(H, b, sym_pos=True)  # 3 段階ソルバー（一般 LU は sym_pos=False）
+
+# 16K+ の大規模求解後にキャッシュ済み GPU バッファを即座に解放（ctx は温まったまま維持）
+ctx.trim_workspace()
+# ノートブック終了時に ctx.close() を呼び出して解放
+```
+
+- **プロファイルの切り替え**：GPU プロファイルは一時的に `with MetalContext(profile="performance") as fast_ctx:` で切り替えられます（ブロック終了時に自身のキャッシュを解放するため、外側の `ctx` とメモリが重複しません）。プロセス全体の CPU コア予算（`OZAKI_RESOURCE_PROFILE`、`OZAKI_CPU_MAX_THREADS`、`OZAKI_SME_SCHEDULER`）を変更する場合は、Cell 1 で初回 CPU 呼び出し前に `os.environ[...]` を設定してください（以降の変更にはカーネル再起動が必要です）。
+- **Jupyter でのコード変更不要 BLAS インターポーズ**：macOS の `DYLD_INSERT_LIBRARIES` はプロセス起動時に読み込まれるため、非 SIP 環境の Python（venv / uv / conda / Homebrew）から `metal-ozaki-run --s 16 -- python -m jupyter lab` で起動してください。
 
 ---
 

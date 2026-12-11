@@ -16,43 +16,38 @@ arXiv preprint (link forthcoming) · [Paper Source](paper/arxiv/main.tex) · [M5
 
 ## Quickstart
 
-**Requirements:** macOS on Apple Silicon, Xcode Command Line Tools (`clang`), and Python 3.11+.
+**Requirements:** Apple Silicon Mac (macOS), Xcode Command Line Tools (`clang`), and Python 3.11+ (no Homebrew needed).
 
-### 1. Install & Verify
-
-Install directly from GitHub—the PEP 517 build automatically compiles and bundles the native C11/Metal libraries under `metal_ozaki/_native/` with zero Homebrew runtime dependencies:
+### 1. Install & Check
 
 ```bash
 python -m pip install "git+https://github.com/Heavy-YYMonster/Metal-Ozaki-FP64.git"
 metal-ozaki-doctor
 ```
 
-### 2. Python Quickstart (FP64 GEMM & Adaptive Solver)
+### 2. Python Script (FP64 GEMM & Adaptive Solver)
+
+Use `MetalContext` for the full API (`DGEMM`/`ZGEMM`, lossless `gemm_fastmm`, and the 3-stage `solve_mxp` solvers):
 
 ```python
 import numpy as np
 from metal_ozaki import MetalContext
 
 rng = np.random.default_rng(0)
-n = 1024
-A = rng.standard_normal((n, n))
-B = rng.standard_normal((n, n))
-H = A.T @ A + n * np.eye(n)  # symmetric positive-definite
-b = rng.standard_normal(n)
+A, B = rng.standard_normal((1024, 1024)), rng.standard_normal((1024, 1024))
+H, b = A.T @ A + 1024 * np.eye(1024), rng.standard_normal(1024)
 
 with MetalContext() as ctx:
-    C = ctx.gemm(A, B)                                              # FP64 DGEMM (default s=16)
-    x, info = ctx.solve_mxp(H, b, sym_pos=True, return_info=True)   # Three-stage adaptive solver
+    C = ctx.gemm(A, B)                                            # FP64 DGEMM (default s=16)
+    x, info = ctx.solve_mxp(H, b, sym_pos=True, return_info=True) # 3-stage adaptive solver
     print(f"stage={info['stage_used']}, hpl_err={info['final_hpl_err']:.2e}")
 ```
 
-- On M5+, `AUTO` dispatches `2MNK >= 2×512³` to the Metal GPU (on M1–M4, pass `backend="metal"` to test the GPU path explicitly).
-- For large matrices (`12K–16K+`), opt into bit-exact subcubic multiplication via `ctx.gemm_fastmm(A, B, algo="auto")`, and call `ctx.trim_workspace()` to release cached Metal buffers early.
-- See runnable end-to-end examples in [`examples/quickstart.py`](examples/quickstart.py) (Python) and [`examples/quickstart_c.c`](examples/quickstart_c.c) (C11).
+More examples: [`examples/quickstart.py`](examples/quickstart.py) (Python) · [`examples/quickstart_c.c`](examples/quickstart_c.c) (C11).
 
 ### 3. Zero-Code Drop-In for Existing NumPy / SciPy
 
-Accelerate existing Accelerate-linked NumPy/SciPy `DGEMM` and `ZGEMM` workloads with no code edits:
+Intercept existing Accelerate-linked NumPy/SciPy `DGEMM` and `ZGEMM` calls (`A @ B`, `np.matmul`) with no code edits (solvers and `gemm_fastmm` require the `MetalContext` API above):
 
 ```bash
 metal-ozaki-run --s 16 -- python your_script.py
@@ -62,6 +57,36 @@ metal-ozaki-run --performance --s 16 -- python your_script.py
 ```
 
 For OpenBLAS interposition and MLX integration, see [Drop-In BLAS Interposition & MLX Extension](#drop-in-blas-interposition--mlx-extension).
+
+### 4. Jupyter Notebook / Interactive Sessions
+
+```python
+# Cell 1 — install once (restart kernel after installing)
+# %pip install "git+https://github.com/Heavy-YYMonster/Metal-Ozaki-FP64.git"
+
+import numpy as np
+from metal_ozaki import MetalContext
+
+# Reuse one context across cells (default `balanced` keeps macOS/browser responsive)
+ctx = MetalContext()
+```
+
+```python
+# Cell 2 — run GEMM and solves without reinitializing Metal shaders
+rng = np.random.default_rng(0)
+A, B = rng.standard_normal((1024, 1024)), rng.standard_normal((1024, 1024))
+H, b = A.T @ A + 1024 * np.eye(1024), rng.standard_normal(1024)
+
+C = ctx.gemm(A, B)                     # FP64 DGEMM (default s=16)
+x = ctx.solve_mxp(H, b, sym_pos=True)  # 3-stage solver (sym_pos=False for general LU)
+
+# After large 16K+ solves, release cached GPU buffers while keeping `ctx` warm
+ctx.trim_workspace()
+# Call `ctx.close()` when finished with the notebook
+```
+
+- **Switching profiles**: Switch GPU profiles temporarily with a scoped `with MetalContext(profile="performance") as fast_ctx:` (it frees its own GPU cache on exit so caches do not stack with `ctx`). To change the process-wide CPU core budget (`OZAKI_RESOURCE_PROFILE`, `OZAKI_CPU_MAX_THREADS`, `OZAKI_SME_SCHEDULER`), set `os.environ[...]` in Cell 1 before the first CPU call (restart the kernel to change it later).
+- **Zero-code BLAS interposition in Jupyter**: Because macOS `DYLD_INSERT_LIBRARIES` is read at process startup, launch Jupyter from a non-SIP Python (venv / uv / conda / Homebrew) via `metal-ozaki-run --s 16 -- python -m jupyter lab`.
 
 ---
 
