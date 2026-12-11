@@ -139,14 +139,14 @@ Note: Benchmark Stage 2 entries above use `s = 8` (`s = 9` for real Cholesky), w
 
 #### Multi-RHS (16K / 32K) &amp; Workspace Reclamation Calibration (64 GiB M5 Pro)
 
-The 2-byte resident solvers refine multiple RHS in groups of four, sharing factor and matrix reads. The table shows end-to-end solve medians in seconds from the release re-measurement, including factorization and refinement; the column-by-column control disables only the four-RHS grouping.
+The 2-byte resident solvers refine multiple RHS in groups of four, sharing factor and matrix reads. The table shows end-to-end effective FP64 throughput (TFLOPS, counting factorization ops only, matching the paper) from the release re-measurement, including factorization and refinement; the column-by-column control disables only the four-RHS grouping.
 
 | Solver | Stage 1 format | 16K, 16 RHS, column by column | 16K, 16 RHS, grouped | Speedup | 32K, 16 RHS |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Real Cholesky | BF16 | 0.696 | 0.350 | 1.99× | 1.662 |
-| Real LU | FP16 | 1.461 | 0.595 | 2.46× | 2.943 |
-| Complex HPD Cholesky | FP16 | 1.402 | 1.186 | 1.18× | 6.286 |
-| Complex LU | FP16 | 3.356 | 1.747 | 1.92× | 9.641 |
+| Real Cholesky | BF16 | 2.11 TFLOPS | **4.19 TFLOPS** | 1.99× | **7.06 TFLOPS** |
+| Real LU | FP16 | 2.01 TFLOPS | **4.93 TFLOPS** | 2.46× | **7.97 TFLOPS** |
+| Complex HPD Cholesky | FP16 | 4.18 TFLOPS | **4.94 TFLOPS** | 1.18× | **7.46 TFLOPS** |
+| Complex LU | FP16 | 3.49 TFLOPS | **6.71 TFLOPS** | 1.92× | **9.73 TFLOPS** |
 
 - Every solve returned `info == 0` with scaled backward error at most `9.03e-3`.
 - Explicit BF16 real LU groups RHS only with `OZAKI_MXP_RESIDENT=bf16` (2-byte resident factors), which gives `2.67×`; by default it keeps 4-byte factors and does not group.
