@@ -1,6 +1,6 @@
 # Metal-Ozaki-FP64
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 | [日本語](README_ja.md)
 
 **基于 Ozaki-II 方案的 Apple Silicon GPU 高吞吐 IEEE-754 双精度（`FP64`）矩阵乘法（`DGEMM` / `ZGEMM`）与稠密线性求解器（`LU` / `Cholesky`）。**
 

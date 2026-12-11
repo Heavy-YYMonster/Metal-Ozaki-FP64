@@ -1,6 +1,6 @@
 # Metal-Ozaki-FP64
 
-English | [简体中文](README_zh-CN.md)
+English | [简体中文](README_zh-CN.md) | [日本語](README_ja.md)
 
 **High-throughput IEEE-754 double-precision (`FP64`) matrix multiplication (`DGEMM` / `ZGEMM`) and dense linear solvers (`LU` / `Cholesky`) on Apple Silicon GPUs via the Ozaki-II scheme.**
 
