@@ -85,7 +85,7 @@ ctx.trim_workspace()
 # Call `ctx.close()` when finished with the notebook
 ```
 
-- **Switching profiles**: Switch GPU profiles temporarily with a scoped `with MetalContext(profile="performance") as fast_ctx:` (it frees its own GPU cache on exit so caches do not stack with `ctx`). To change the process-wide CPU core budget (`OZAKI_RESOURCE_PROFILE`, `OZAKI_CPU_MAX_THREADS`, `OZAKI_SME_SCHEDULER`), set `os.environ[...]` in Cell 1 before the first CPU call (restart the kernel to change it later).
+- **Memory & switching profiles**: Workspaces are allocated lazily on first use, and the default `balanced` profile automatically releases idle workspaces `>= 1 GiB` after each call (only unclosed `performance` contexts retain large caches). To burst temporarily without stacking caches, use `with MetalContext(profile="performance") as fast_ctx:`. To change the process-wide CPU core budget (`OZAKI_RESOURCE_PROFILE`, `OZAKI_CPU_MAX_THREADS`, `OZAKI_SME_SCHEDULER`), set `os.environ[...]` in Cell 1 before the first CPU call (restart the kernel to change it later).
 - **Zero-code BLAS interposition in Jupyter**: Because macOS `DYLD_INSERT_LIBRARIES` is read at process startup, launch Jupyter from a non-SIP Python (venv / uv / conda / Homebrew) via `metal-ozaki-run --s 16 -- python -m jupyter lab`.
 
 ---

@@ -85,7 +85,7 @@ ctx.trim_workspace()
 # 结束实验后调用 ctx.close() 释放上下文
 ```
 
-- **临时切档位**：GPU 档位可随时用临时作用域 `with MetalContext(profile="performance") as fast_ctx:` 切换（退出即释放自身缓存，不会和外层 `ctx` 叠加占显存）；如需修改进程级 CPU 线程预算（`OZAKI_RESOURCE_PROFILE`、`OZAKI_CPU_MAX_THREADS`、`OZAKI_SME_SCHEDULER`），请在 Cell 1 首次调用 CPU 后端前设置 `os.environ[...]`（之后修改需重启 Kernel）。
+- **内存与临时切档位**：工作区按需懒分配，默认 `balanced` 档位每次调用结束后会自动释放 `>= 1 GiB` 的空闲工作区（仅未关闭的 `performance` 上下文会长期保留大缓存）。临时冲刺满速可用 `with MetalContext(profile="performance") as fast_ctx:`（退出即释放，不与外层 `ctx` 叠加）；如需修改进程级 CPU 线程预算（`OZAKI_RESOURCE_PROFILE`、`OZAKI_CPU_MAX_THREADS`、`OZAKI_SME_SCHEDULER`），请在 Cell 1 首次调用 CPU 后端前设置 `os.environ[...]`（之后修改需重启 Kernel）。
 - **在 Jupyter 里零代码劫持 BLAS**：因为 macOS 的 `DYLD_INSERT_LIBRARIES` 仅在进程启动时生效，请从终端用非系统 SIP Python（venv / uv / conda / Homebrew）启动：`metal-ozaki-run --s 16 -- python -m jupyter lab`。
 
 ---
