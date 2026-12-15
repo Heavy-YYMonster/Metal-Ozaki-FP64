@@ -1,6 +1,6 @@
 # Metal Phase 3 验收 · Apple M2
 
-> Commit IDs in this archive refer to the private development history; the public release corresponding to the arXiv v1 manuscript is tagged `paper-v1`.
+> The code for the arXiv v1 paper is tagged `paper-v1`.
 
 受测提交 `phase3-m2-snapshot`。每个路径预热 1 次，正式批次 2，每批 3 个样本。
 

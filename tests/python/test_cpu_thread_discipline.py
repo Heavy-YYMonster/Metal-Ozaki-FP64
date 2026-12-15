@@ -162,7 +162,7 @@ def _isolated_probe(mode: str, **thread_env: str) -> dict:
     if importlib.util.find_spec("scipy_openblas32") is None:
         pytest.skip("scipy_openblas32 is required for the pthreads regression")
     if mode != "openblas-budget":
-        from metal_ozaki.metal import metal_lib
+        from metal_ozaki._abi import metal_lib
 
         try:
             metal_available = bool(metal_lib().ozaki_metal_is_available())
@@ -191,7 +191,7 @@ def _isolated_probe(mode: str, **thread_env: str) -> dict:
 
 
 def test_discover_openblas_from_spec_without_import(monkeypatch, tmp_path):
-    from metal_ozaki import _lib
+    from metal_ozaki import _abi as _lib
 
     module = tmp_path / "scipy_openblas32"
     library_dir = module / "lib"
@@ -262,11 +262,11 @@ def test_resource_profile_applies_to_first_openblas_load(profile):
     assert report["native_budget"] == report["openblas_threads"] == budget
 
 
-def test_explicit_cpu_budget_overrides_background_for_openblas():
+def test_explicit_cpu_budget_only_narrows_background_for_openblas():
     report = _isolated_probe(
         "openblas-budget", OZAKI_RESOURCE_PROFILE="background", OZAKI_CPU_MAX_THREADS="3",
     )
-    assert report["native_budget"] == report["openblas_threads"] == 3
+    assert report["native_budget"] == report["openblas_threads"] == min(3, (report["p_cores"] + 1) // 2)
 
 
 def test_doctor_reports_openmp_and_unbounded_threads(monkeypatch):

@@ -2,40 +2,68 @@
   "csrc_strict": [
     "csrc/moduli_tables.c",
     "csrc/fp64_bitops.c",
-    "csrc/ozaki_ref.c",
+    "csrc/ozaki_scaling.c",
     "csrc/ozaki_cpu_neon.c",
     "csrc/ozaki_accelerate.c",
     "csrc/ozaki_zgemm_moduli.c",
+    "csrc/sme/ozaki_sme_cpack.c",
+    "csrc/sme/ozaki_sme_cpanel.c",
     "csrc/sme/ozaki_sme_neon_dgemm.c",
     "csrc/sme/ozaki_sme_neon_solver.c",
-    "csrc/sme/ozaki_sme_neon_zsolver.c"
-  ],
-  "csrc_rest": [
-    "csrc/metrics.c",
-    "csrc/distributions.c",
-    "csrc/cpu_encode.c"
+    "csrc/sme/ozaki_sme_neon_zsolver.c",
+    "csrc/sme/ozaki_sme_panel.c",
+    "csrc/sme/ozaki_sme_pool.c",
+    "csrc/sme/ozaki_sme_scratch.c",
+    "csrc/sme/ozaki_sme_update.c",
+    "csrc/sme/ozaki_sme_zgemm.c",
+    "csrc/sme/ozaki_sme_zsolve.c"
   ],
   "sme_asm": [
     "csrc/sme/ozaki_sme_gemm.S"
   ],
   "metal_objs": [
     "csrc/metal/ozaki_metal.mm",
+    "csrc/metal/ozaki_metal_compile.mm",
+    "csrc/metal/ozaki_metal_fastmm_encode.mm",
+    "csrc/metal/ozaki_metal_fastmm_execute.mm",
+    "csrc/metal/ozaki_metal_fastmm_plan.mm",
+    "csrc/metal/ozaki_metal_fastmm_state.mm",
+    "csrc/metal/ozaki_metal_gemm.mm",
+    "csrc/metal/ozaki_metal_gemm_async.mm",
+    "csrc/metal/ozaki_metal_gemm_batch.mm",
+    "csrc/metal/ozaki_metal_gemm_blocked.mm",
+    "csrc/metal/ozaki_metal_gemm_encode.mm",
+    "csrc/metal/ozaki_metal_gemm_prepared.mm",
+    "csrc/metal/ozaki_metal_mixed.mm",
+    "csrc/metal/ozaki_metal_mxp.mm",
     "csrc/metal/ozaki_metal_scaling.mm",
+    "csrc/metal/ozaki_metal_smirnov.mm",
     "csrc/metal/ozaki_metal_solver.mm",
+    "csrc/metal/ozaki_metal_solver_backsolve.mm",
+    "csrc/metal/ozaki_metal_solver_cholesky.mm",
+    "csrc/metal/ozaki_metal_solver_lu.mm",
+    "csrc/metal/ozaki_metal_solver_refine.mm",
+    "csrc/metal/ozaki_metal_solver_workspace.mm",
     "csrc/metal/ozaki_metal_zgemm.mm",
-    "csrc/metal/ozaki_metal_zsolver.mm",
-    "csrc/metal/ozaki_metal_mxp.mm",
-    "csrc/metal/ozaki_metal_smirnov.mm",
-    "csrc/metal/ozaki_metal_zmxp.mm"
-  ],
-  "phase678_strict_objs": [
-    "csrc/metal/ozaki_metal_zsolver.mm",
-    "csrc/metal/ozaki_metal_mxp.mm",
-    "csrc/metal/ozaki_metal_smirnov.mm",
-    "csrc/metal/ozaki_metal_zmxp.mm"
+    "csrc/metal/ozaki_metal_zgemm_2m.mm",
+    "csrc/metal/ozaki_metal_zgemm_4m.mm",
+    "csrc/metal/ozaki_metal_zgemm_blocked.mm",
+    "csrc/metal/ozaki_metal_zgemm_buffers.mm",
+    "csrc/metal/ozaki_metal_zgemm_encode.mm",
+    "csrc/metal/ozaki_metal_zgemm_prepared.mm",
+    "csrc/metal/ozaki_metal_zgemm_state.mm"
   ],
   "interpose_sources": [
     "csrc/interpose/ozaki_interpose_accelerate.c",
     "csrc/interpose/ozaki_interpose_openblas.c"
+  ],
+  "metal_test_hooks": [
+    "tests/c/ozaki_hooks_fastmm.mm",
+    "tests/c/ozaki_hooks_gemm.mm",
+    "tests/c/ozaki_hooks_mxp.mm",
+    "tests/c/ozaki_hooks_runtime.mm",
+    "tests/c/ozaki_hooks_solver.mm",
+    "tests/c/ozaki_hooks_zgemm.mm",
+    "tests/c/ozaki_hooks_zsolver.mm"
   ]
 }

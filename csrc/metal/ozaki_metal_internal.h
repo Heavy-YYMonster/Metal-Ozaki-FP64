@@ -21,7 +21,6 @@ struct ozaki_metal_async_job;
 
 enum {
     OZAKI_METAL_DSYRK_UNTOUCHED_NONFINITE = 1,
-    OZAKI_METAL_LASWP_UNTOUCHED = 1,
 };
 
 /* Wait for an asynchronously submitted Metal DGEMM job, record telemetry into
@@ -32,35 +31,10 @@ int ozaki_metal_async_gemm_wait(
     struct ozaki_metal_async_job *job,
     ozaki_metal_gemm_info_t *out_info);
 
-/* C-callable internal helpers wrapping a single page-aligned shared arena
- * via Metal NoCopy (same zero-copy pattern used by Milestone 4.4 solvers) and
- * delegating directly to the MTLBuffer sync / async entry points below. */
-int ozaki_metal_dgemm_blas_arena_sync(
-    ozaki_metal_ctx_t *ctx,
-    void *arena_ptr, size_t arena_bytes,
-    ozaki_order_t order, ozaki_transpose_t trans_a, ozaki_transpose_t trans_b,
-    int M, int N, int K,
-    double alpha, size_t a_byte_offset, int lda,
-    size_t b_byte_offset, int ldb,
-    double beta, size_t c_byte_offset, int ldc,
-    const ozaki_metal_gemm_options_t *options,
-    ozaki_metal_gemm_info_t *out_info);
-
-int ozaki_metal_async_gemm_submit_arena(
-    ozaki_metal_ctx_t *ctx,
-    void *arena_ptr, size_t arena_bytes,
-    ozaki_order_t order, ozaki_transpose_t trans_a, ozaki_transpose_t trans_b,
-    int M, int N, int K,
-    double alpha, size_t a_byte_offset, int lda,
-    size_t b_byte_offset, int ldb,
-    double beta, size_t c_byte_offset, int ldc,
-    const ozaki_metal_gemm_options_t *options,
-    struct ozaki_metal_async_job **out_job);
-
 /* Returns 1 if ctx's Metal device supports Apple10 (M5+), 0 otherwise. */
 int ozaki_metal_supports_apple10(const ozaki_metal_ctx_t *ctx);
 
-/* Immutable context-level Metal profile. A NULL context uses the process policy. */
+/* A NULL context inherits the enclosing task (e.g. MXP CPU fallback) or the process. */
 ozaki_resource_profile_t ozaki_metal_resource_profile(const ozaki_metal_ctx_t *ctx);
 int ozaki_metal_panel_tiled_override(void);
 
@@ -109,6 +83,9 @@ __attribute__((visibility("hidden"))) void ozaki_metal_zgemm_trim_workspace_inte
 __attribute__((visibility("hidden"))) void ozaki_metal_trim_gemm_workspace_internal(
     ozaki_metal_ctx_t *ctx);
 
+/* Query only after returning borrowed buffers and releasing the Z lock. */
+__attribute__((visibility("hidden"))) uint64_t ozaki_metal_real_reserved_bytes(ozaki_metal_ctx_t *ctx);
+
 /* Hidden admission lock helpers serializing finite-budget real & complex
  * delegation on the same context (lock order: budgeted_delegation_mutex ->
  * cross-pool trim -> own-pool mutex). Never acquired for unbudgeted calls. */
@@ -118,71 +95,7 @@ __attribute__((visibility("hidden"))) void ozaki_metal_budgeted_delegation_unloc
     ozaki_metal_ctx_t *ctx);
 
 #ifdef OZAKI_ENABLE_TEST_HOOKS
-int ozaki_metal_solver_worker_join_slot_for_test(ozaki_metal_ctx_t *ctx);
-uint64_t ozaki_metal_solver_worker_thread_for_test(ozaki_metal_ctx_t *ctx);
-int ozaki_metal_trim_lock_order_for_test(ozaki_metal_ctx_t *ctx);
-int ozaki_metal_simulate_pressure_for_test(int critical);
-int ozaki_metal_pressure_retry_for_test(ozaki_metal_ctx_t *ctx);
-int ozaki_metal_zgemm_pressure_retry_for_test(ozaki_metal_ctx_t *ctx);
-int ozaki_metal_standard_workspace_trim_for_test(ozaki_metal_ctx_t *ctx);
-int ozaki_metal_dgemm_crt_finiteness_for_test(
-    ozaki_metal_ctx_t *ctx, int overflow, int *out_nonfinite, double *out_value);
-int ozaki_metal_scale_cols_rowstrip_for_test(
-    int K, int N, const double *B, double log2_budget, int32_t *nu_out, int *workers);
-uint64_t ozaki_smirnov_cached_workspace_bytes_for_test(void);
-size_t ozaki_smirnov_cached_states_for_test(void);
-unsigned ozaki_smirnov_command_buffers_for_test(void);
-double ozaki_smirnov_longest_command_buffer_ms_for_test(void);
-int ozaki_fastmm_plan_for_test(
-    int requested,
-    int M, int N, int K, int s,
-    int supports_apple10, int is_zgemm_2m,
-    int safe_k_block, uint64_t rec_ws_bytes, uint64_t max_buf_bytes,
-    int *out_resolved_algo, int *out_wino_mode, uint64_t *out_extra_bytes);
-uint64_t ozaki_mxp_cached_workspace_bytes_for_test(void);
-uint64_t ozaki_zmxp_cached_workspace_bytes_for_test(void);
-uint64_t ozaki_zsolver_cached_workspace_bytes_for_test(void);
-
-/* C-callable internal helpers for testing ozaki_metal_dgemm_mtl_buffers from pure C11 tests.
- * Allocates a real Shared (is_private==0) or Private (is_private!=0) MTLBuffer on ctx's
- * device and returns an owned opaque pointer released via ozaki_metal_release_buffer_for_test. */
-void *ozaki_metal_alloc_buffer_for_test(
-    ozaki_metal_ctx_t *ctx, size_t bytes, int is_private, void **out_contents);
-void ozaki_metal_release_buffer_for_test(void *mtl_buf);
-int ozaki_metal_laswp_for_test(
-    ozaki_metal_ctx_t *ctx, void *buf, int rows, int ld,
-    int col_begin, int gap_begin, int gap_end, int col_end,
-    int k1, int k2, const int *ipiv);
-int ozaki_metal_wave1_hooks_self_test_for_test(ozaki_metal_ctx_t *ctx);
-void ozaki_metal_set_fail_stage_alloc_after_for_test(int n);
-uint64_t ozaki_metal_standard_workspace_bytes_for_test(ozaki_metal_ctx_t *ctx);
-uint64_t ozaki_metal_zgemm_workspace_bytes_for_test(ozaki_metal_ctx_t *ctx);
-void ozaki_metal_set_fail_nocopy_wrap_for_test(int fail);
-void ozaki_metal_zgemm_set_fail_nocopy_wrap_for_test(int fail);
-void ozaki_metal_reset_live_workspace_peak_for_test(ozaki_metal_ctx_t *ctx);
-void ozaki_metal_live_workspace_snapshot_for_test(
-    ozaki_metal_ctx_t *ctx,
-    uint64_t *out_real_bytes,
-    uint64_t *out_z_bytes,
-    uint64_t *out_peak_combined_bytes);
-void ozaki_metal_record_live_z_workspace_for_test(
-    ozaki_metal_ctx_t *ctx, uint64_t bytes);
-
-#ifdef OZAKI_PHASE56_ABLATIONS
-uint64_t ozaki_metal_laswp_count_for_test(void);
-uint64_t ozaki_metal_laswp_ns_for_test(void);
-uint64_t ozaki_metal_chol_l21_reuse_count_for_test(void);
-uint64_t ozaki_metal_lu_l21_reuse_count_for_test(void);
-/* Offsets: A_strip operand, B_strip, C_strip, A_right operand, B_right, C_right. */
-int ozaki_metal_lu_l21_pair_for_test(
-    ozaki_metal_ctx_t *ctx, void *buffer, int m, int strip_n, int right_n, int k, int ld,
-    const size_t offsets[6], const ozaki_metal_gemm_options_t *options,
-    int *strip_rc, int *submitted);
-int ozaki_metal_chol_l21_pair_for_test(
-    ozaki_metal_ctx_t *ctx, void *buffer, int r, int p, int k, int ld,
-    size_t a_offset, size_t b_offset, size_t rp_offset, size_t rr_a_offset, size_t rr_offset,
-    const ozaki_metal_gemm_options_t *options, int *rp_rc);
-#endif
+#include "ozaki_test_runtime.h"
 #endif /* OZAKI_ENABLE_TEST_HOOKS */
 
 #ifdef __cplusplus
@@ -222,6 +135,10 @@ struct ozaki_metal_buf_view {
 class OzakiAsyncWorker;
 __attribute__((visibility("hidden"))) OzakiAsyncWorker *ozaki_metal_solver_worker(ozaki_metal_ctx_t *ctx);
 
+struct OzakiMetalVariants;
+/* The returned variants are valid for the lifetime of ctx. */
+__attribute__((visibility("hidden"))) OzakiMetalVariants *ozaki_metal_get_variants(const ozaki_metal_ctx_t *ctx);
+
 /* A guarded strip update can lend the encoded A plane and shifts in slot 0
  * to the next trailing update. The lease holds the context mutex until the
  * synchronous update completes or the asynchronous job owns the slot.
@@ -244,6 +161,10 @@ struct OzakiMetalL21Encoding {
     bool in_b_slot; /* true when cached in ctx->buf_B_mod + ctx->buf_nu (RowMajor C^T path) */
 };
 
+// Explicit Metal normally checks inputs at submit. Allow the guarded single
+// command buffer to defer that check to wait, as AUTO can do by default.
+enum class AsyncScale { Default, Defer };
+
 class OzakiMetalL21Lease {
 public:
     explicit OzakiMetalL21Lease(ozaki_metal_ctx_t *ctx) : ctx_(ctx) {}
@@ -258,15 +179,7 @@ public:
     int submit_right(int m, int n, int k,
                      ozaki_metal_buf_view A, ozaki_metal_buf_view B, ozaki_metal_buf_view C,
                      const ozaki_metal_gemm_options_t *options, ozaki_metal_async_job **out_job,
-                     bool c_known_finite = false);
-    /* Single-CB async submit that defers FAST shift/finiteness resolution to
-     * ozaki_metal_async_gemm_wait[_ex] (returning OZAKI_METAL_DSYRK_UNTOUCHED_NONFINITE
-     * from wait if any active operand is non-finite, leaving C 100% untouched). */
-    int submit_right_single_cb(int m, int n, int k,
-                               ozaki_metal_buf_view A, ozaki_metal_buf_view B, ozaki_metal_buf_view C,
-                               const ozaki_metal_gemm_options_t *options,
-                               ozaki_metal_async_job **out_job,
-                               bool c_known_finite = false);
+                     bool c_known_finite = false, AsyncScale scale = AsyncScale::Default);
 
 private:
     ozaki_metal_ctx_t *ctx_;
@@ -275,39 +188,45 @@ private:
 };
 #endif
 
-/* Clean runtime accessor for Wave 2 ozaki_metal_zgemm.mm so it reuses ctx's
- * Metal device, queue, active GEMM pipelines, and shader directory without
- * duplicating ozaki_metal_ctx. */
+// Selected only during context creation. Real, complex and FastMM
+// encoders all borrow this immutable pipeline set for the context lifetime.
+struct OzakiMetalTile {
+    int sm;
+    int sn;
+    int nsg;
+    id<MTLLibrary> library;
+    id<MTLComputePipelineState> pso_raw_block;
+    id<MTLComputePipelineState> pso_raw_block_aligned;
+    id<MTLComputePipelineState> pso_mod_u8;
+    id<MTLComputePipelineState> pso_mod_u8_guarded;
+    id<MTLComputePipelineState> pso_mod_u8_aligned;
+    id<MTLComputePipelineState> pso_mod_u8_aligned_guarded;
+    id<MTLComputePipelineState> pso_mod_u8_aligned_accum;
+    id<MTLComputePipelineState> pso_mod_u8_aligned_accum_guarded;
+    id<MTLComputePipelineState> pso_mod_u8_syrk_lower;
+    id<MTLComputePipelineState> pso_mod_u8_syrk_lower_guarded;
+    id<MTLComputePipelineState> pso_mod_u8_syrk_lower_aligned;
+    id<MTLComputePipelineState> pso_mod_u8_syrk_lower_aligned_guarded;
+    id<MTLComputePipelineState> pso_mod_u8_syrk_upper;
+    id<MTLComputePipelineState> pso_mod_u8_syrk_upper_guarded;
+    id<MTLComputePipelineState> pso_mod_u8_syrk_upper_aligned;
+    id<MTLComputePipelineState> pso_mod_u8_syrk_upper_aligned_guarded;
+};
+
 struct ozaki_metal_zgemm_runtime_t {
     id<MTLDevice> dev;
     id<MTLCommandQueue> queue;
+    const struct OzakiMetalTile *tile;
+    ozaki_resource_profile_t profile;
     int supports_apple10;
-    int int8_lowbit_exact_gt24;
     int max_safe_k_block;
     int tile_m;
     int tile_n;
     int tile_sg;
-    id<MTLComputePipelineState> pso_gemm_mod_u8;
-    id<MTLComputePipelineState> pso_gemm_mod_u8_guarded;
-    id<MTLComputePipelineState> pso_gemm_mod_u8_aligned;
-    id<MTLComputePipelineState> pso_gemm_mod_u8_aligned_guarded;
-    id<MTLComputePipelineState> pso_gemm_mod_u8_aligned_accum;
-    id<MTLComputePipelineState> pso_gemm_mod_u8_aligned_accum_guarded;
-    id<MTLComputePipelineState> pso_gemm_raw_block;
-    id<MTLComputePipelineState> pso_gemm_raw_block_aligned;
-    id<MTLComputePipelineState> pso_reduce_i32;
     const char *lib_dir; /* Resolved shader directory (valid for lifetime of ctx) */
 };
 
 id<MTLDevice> ozaki_metal_get_device(const ozaki_metal_ctx_t *ctx);
-
-/* Apply pivots to [col_begin, gap_begin) and [gap_end, col_end).
- * A positive result permits CPU fallback. A failed committed job may
- * have modified the matrix, so the caller must propagate its error. */
-int ozaki_metal_laswp_buffer(
-    ozaki_metal_ctx_t *ctx, id<MTLBuffer> buf, int rows, int ld,
-    int col_begin, int gap_begin, int gap_end, int col_end,
-    int k1, int k2, const int *ipiv);
 
 int ozaki_metal_get_zgemm_runtime(
     const ozaki_metal_ctx_t *ctx,
@@ -357,17 +276,7 @@ int ozaki_metal_async_gemm_submit(
     double beta, ozaki_metal_buf_view C,
     const ozaki_metal_gemm_options_t *options,
     ozaki_metal_async_job **out_job,
-    bool c_known_finite = false);
-
-int ozaki_metal_async_gemm_submit_single_cb(
-    ozaki_metal_ctx_t *ctx,
-    ozaki_order_t order, ozaki_transpose_t trans_a, ozaki_transpose_t trans_b,
-    int M, int N, int K,
-    double alpha, ozaki_metal_buf_view A, ozaki_metal_buf_view B,
-    double beta, ozaki_metal_buf_view C,
-    const ozaki_metal_gemm_options_t *options,
-    ozaki_metal_async_job **out_job,
-    bool c_known_finite = false);
+    bool c_known_finite = false, AsyncScale scale = AsyncScale::Default);
 
 int ozaki_metal_async_gemm_wait_ex(
     struct ozaki_metal_async_job *job,

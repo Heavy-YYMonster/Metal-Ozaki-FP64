@@ -6,6 +6,7 @@
 #include <string.h>
 
 typedef enum {
+    OZAKI_RESOURCE_PROFILE_INHERIT = -1,
     OZAKI_RESOURCE_PROFILE_PERFORMANCE = 0,
     OZAKI_RESOURCE_PROFILE_BALANCED = 1,
     OZAKI_RESOURCE_PROFILE_BACKGROUND = 2
@@ -19,6 +20,29 @@ static inline ozaki_resource_profile_t ozaki_resource_profile_parse(const char *
 
 static inline ozaki_resource_profile_t ozaki_resource_profile_from_env(void) {
     return ozaki_resource_profile_parse(getenv("OZAKI_RESOURCE_PROFILE"));
+}
+
+/* One task slot in the core library, shared by C and Metal callers.
+ * CPU-only calls outside a context inherit the process default. */
+#ifdef __cplusplus
+/* Clang's C++ thread_local would expect a wrapper absent from the C dylib. */
+extern "C" __thread ozaki_resource_profile_t ozaki_cpu_task_profile;
+
+class OzakiCpuScope {
+    const ozaki_resource_profile_t previous = ozaki_cpu_task_profile;
+public:
+    explicit OzakiCpuScope(ozaki_resource_profile_t profile) { ozaki_cpu_task_profile = profile; }
+    ~OzakiCpuScope() { ozaki_cpu_task_profile = previous; }
+    OzakiCpuScope(const OzakiCpuScope &) = delete;
+    OzakiCpuScope &operator=(const OzakiCpuScope &) = delete;
+};
+#else
+extern _Thread_local ozaki_resource_profile_t ozaki_cpu_task_profile;
+#endif
+
+static inline ozaki_resource_profile_t ozaki_cpu_current_profile(void) {
+    return ozaki_cpu_task_profile == OZAKI_RESOURCE_PROFILE_INHERIT
+        ? ozaki_resource_profile_from_env() : ozaki_cpu_task_profile;
 }
 
 static inline const char *ozaki_resource_profile_name(ozaki_resource_profile_t profile) {
@@ -108,19 +132,19 @@ static inline int ozaki_cpu_env_thread_limit(const char *name) {
 }
 
 static inline int ozaki_cpu_thread_budget_for_profile(ozaki_resource_profile_t profile) {
-    const int override = ozaki_cpu_env_thread_limit("OZAKI_CPU_MAX_THREADS");
-    if (override > 0) return override;
+    const int limit = ozaki_cpu_env_thread_limit("OZAKI_CPU_MAX_THREADS");
 #if defined(__APPLE__) && defined(__aarch64__)
     const int cores = ozaki_cpu_default_thread_budget(profile == OZAKI_RESOURCE_PROFILE_BALANCED);
-    return profile == OZAKI_RESOURCE_PROFILE_BACKGROUND ? cores / 2 + cores % 2 : cores;
+    const int budget = profile == OZAKI_RESOURCE_PROFILE_BACKGROUND ? cores / 2 + cores % 2 : cores;
 #else
     (void)profile;
-    return INT_MAX;
+    const int budget = INT_MAX;
 #endif
+    return limit > 0 && limit < budget ? limit : budget;
 }
 
 static inline int ozaki_cpu_thread_budget(void) {
-    return ozaki_cpu_thread_budget_for_profile(ozaki_resource_profile_from_env());
+    return ozaki_cpu_thread_budget_for_profile(ozaki_cpu_current_profile());
 }
 
 static inline int ozaki_cpu_limit_threads(int requested) {
@@ -133,6 +157,8 @@ static inline int ozaki_cpu_limit_threads(int requested) {
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+__attribute__((visibility("hidden"))) int ozaki_cpu_in_owner_process(void);
 
 typedef void (*ozaki_cpu_team_fn)(int tid, int nthreads, void *ctx);
 
@@ -155,16 +181,29 @@ static inline void ozaki_cpu_dispatch_apply(size_t tasks, void (^fn)(size_t)) {
     const size_t budget = (size_t)ozaki_cpu_thread_budget();
     if (budget == 1 || tasks == 1) {
         for (size_t task = 0; task < tasks; ++task) fn(task);
-    } else if (tasks <= budget) {
-        dispatch_apply(tasks, DISPATCH_APPLY_AUTO, fn);
     } else {
-        const size_t block = tasks / budget;
-        const size_t extra = tasks % budget;
-        dispatch_apply(budget, DISPATCH_APPLY_AUTO, ^(size_t worker) {
+        const ozaki_resource_profile_t profile = ozaki_cpu_task_profile;
+        const size_t width = tasks < budget ? tasks : budget;
+        const size_t block = tasks / width;
+        const size_t extra = tasks % width;
+        dispatch_apply(width, DISPATCH_APPLY_AUTO, ^(size_t worker) {
+            const ozaki_resource_profile_t previous = ozaki_cpu_task_profile;
+            ozaki_cpu_task_profile = profile;
             const size_t start = worker * block + (worker < extra ? worker : extra);
             const size_t end = start + block + (worker < extra);
             for (size_t task = start; task < end; ++task) fn(task);
+            ozaki_cpu_task_profile = previous;
         });
+    }
+}
+
+/* Core CPU work uses independent partitions. In a forked child preserve
+ * each logical index and reduction order without entering libdispatch. */
+static inline void ozaki_cpu_dispatch_owned(size_t tasks, void (^fn)(size_t)) {
+    if (ozaki_cpu_in_owner_process()) {
+        ozaki_cpu_dispatch_apply(tasks, fn);
+    } else {
+        for (size_t task = 0; task < tasks; ++task) fn(task);
     }
 }
 #endif

@@ -4,25 +4,21 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-from ._lib import (
-    _RESOURCE_PROFILES, _build_dir, _find_repo_root, _resolve_resource_profile, doctor, load_lib,
+from ._abi import (
+    _RESOURCE_PROFILES, _find_repo_root, _is_valid_shader_dir, _native_dir,
+    _resolve_resource_profile, doctor, lib,
 )
 
 _INTERPOSE_DYLIB_NAMES = {
     "accelerate": "libmetal_ozaki_interpose_accelerate.dylib",
     "openblas": "libmetal_ozaki_interpose_openblas.dylib",
 }
-
-
-def _native_dir() -> Path:
-    return Path(__file__).resolve().parent / "_native"
 
 
 _UINT64_MAX = (1 << 64) - 1
@@ -46,13 +42,7 @@ def _candidate_lib_dirs(env_map: dict[str, str] | None = None) -> list[Path]:
     else:
         dirs.extend((native, repo_build))
 
-    unique: list[Path] = []
-    seen: set[Path] = set()
-    for d in dirs:
-        if d not in seen:
-            seen.add(d)
-            unique.append(d)
-    return unique
+    return list(dict.fromkeys(dirs))
 
 
 def find_interpose_dylib(target: str, env_map: dict[str, str] | None = None) -> Path | None:
@@ -97,72 +87,28 @@ def find_shader_dir(
     else:
         candidates.extend((native_shaders, repo_shaders))
 
-    for cand in candidates:
-        if (
-            (cand / "ozaki_gemm_mpp.metal").is_file()
-            and (cand.parent / "ozaki_metal_shared.h").is_file()
-        ):
-            return cand.resolve()
-    return None
+    return next((path.resolve() for path in candidates if _is_valid_shader_dir(path)), None)
 
 
 def detect_mlx_status() -> dict[str, object]:
-    """Inspect MLX availability and optional compiled `_ozaki_mlx` extension status."""
+    """Report the optional MLX native primitive."""
+    from . import mlx_ext
+
     try:
-        from . import mlx_ext
-
-        doc = mlx_ext.doctor()
-        ext_available = bool(doc.get("native_ext_available", False))
-        ext_module = doc.get("native_ext_module")
+        status = mlx_ext.doctor()
+    except (ImportError, OSError, RuntimeError) as exc:
         return {
-            "mlx_installed": bool(doc.get("mlx_installed", False)),
-            "mlx_version": doc.get("mlx_version"),
-            "extension_available": ext_available,
-            "extension_module": ext_module if isinstance(ext_module, str) else None,
-            "fallback_available": bool(doc.get("fallback_available", False)),
-            "mode": doc.get("mode"),
-            "status": str(doc.get("status", "")),
+            "mlx_installed": mlx_ext.is_mlx_installed(), "mlx_version": None,
+            "extension_available": False, "extension_module": None,
+            "mode": "unavailable", "status": str(exc),
         }
-    except Exception:
-        pass
-
-    mlx_spec = importlib.util.find_spec("mlx")
-    mlx_installed = mlx_spec is not None
-    mlx_version: str | None = None
-    if mlx_installed:
-        try:
-            import mlx.core as mx  # type: ignore[import-not-found]
-
-            raw_ver = getattr(mx, "__version__", None)
-            mlx_version = str(raw_ver) if raw_ver is not None else None
-        except Exception:
-            mlx_version = None
-
-    # Probe compiled native extension module names ONLY (never the Python `metal_ozaki.mlx_ext` facade).
-    ext_module: str | None = None
-    for mod_name in ("metal_ozaki._ozaki_mlx", "_ozaki_mlx"):
-        try:
-            if importlib.util.find_spec(mod_name) is not None:
-                ext_module = mod_name
-                break
-        except (ImportError, ValueError):
-            continue
-
-    if mlx_installed and ext_module is not None:
-        status = "available (native _ozaki_mlx C++ Primitive)"
-    elif mlx_installed:
-        status = "mlx installed (metal_ozaki MLX extension not built)"
-    else:
-        status = "not installed (pip install 'metal-ozaki-fp64[mlx]')"
-
     return {
-        "mlx_installed": mlx_installed,
-        "mlx_version": mlx_version,
-        "extension_available": ext_module is not None,
-        "extension_module": ext_module,
-        "fallback_available": False,
-        "mode": "native_primitive" if (mlx_installed and ext_module is not None) else "not_installed",
-        "status": status,
+        "mlx_installed": status["mlx_installed"],
+        "mlx_version": status["mlx_version"],
+        "extension_available": status["native_ext_available"],
+        "extension_module": status["native_ext_module"],
+        "mode": status["mode"],
+        "status": status["status"],
     }
 
 
@@ -231,7 +177,7 @@ def _positive_thread_count(text: str) -> int | None:
 
 def _native_resource_budget() -> int | None:
     try:
-        query = getattr(load_lib(), "ozaki_cpu_resource_thread_budget", None)
+        query = getattr(lib(), "ozaki_cpu_resource_thread_budget", None)
     except (FileNotFoundError, OSError):
         return None
     if query is None:
@@ -245,9 +191,10 @@ def _native_resource_budget() -> int | None:
 def _cpu_thread_report(openblas_path: object) -> dict[str, object]:
     p_cores = _apple_performance_core_count()
     profile = _resolve_resource_profile()
-    budget = _positive_thread_count(os.environ.get("OZAKI_CPU_MAX_THREADS", ""))
-    if budget is None:
-        budget = p_cores if profile == "performance" else (_native_resource_budget() or p_cores)
+    budget = _native_resource_budget() or p_cores
+    limit = _positive_thread_count(os.environ.get("OZAKI_CPU_MAX_THREADS", ""))
+    if limit is not None:
+        budget = min(limit, budget) if budget else limit
     threading = _loaded_openblas_threading(openblas_path)
     omp = os.environ.get("OMP_NUM_THREADS")
     warnings: list[str] = []
@@ -438,7 +385,6 @@ def main_run(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--s",
         type=lambda raw: _parse_positive_int(raw, "--s", 1, 24),
-        default=None,
         help="Number of Ozaki-II RNS moduli (1..24; unset uses per-op defaults: 16 for DGEMM, 18 for ZGEMM).",
     )
     parser.add_argument(
@@ -513,21 +459,13 @@ def main_run(argv: list[str] | None = None) -> int:
         return 1
 
     if args.dry_run:
-        summary = {
-            "target": resolved_target,
-            "dylib": str(dylib_path),
-            "DYLD_INSERT_LIBRARIES": env.get("DYLD_INSERT_LIBRARIES"),
-            "DYLD_FORCE_FLAT_NAMESPACE": env.get("DYLD_FORCE_FLAT_NAMESPACE"),
-            "OZAKI_EMULATE_FP64": env.get("OZAKI_EMULATE_FP64"),
-            "OZAKI_S": env.get("OZAKI_S"),
-            "OZAKI_MIN_FLOPS": env.get("OZAKI_MIN_FLOPS"),
-            "OZAKI_FORCE_METAL": env.get("OZAKI_FORCE_METAL"),
-            "OZAKI_VERBOSE": env.get("OZAKI_VERBOSE"),
-            "OZAKI_RESOURCE_PROFILE": env.get("OZAKI_RESOURCE_PROFILE"),
-            "OZAKI_BUILD_DIR": env.get("OZAKI_BUILD_DIR"),
-            "OZAKI_SHADER_DIR": env.get("OZAKI_SHADER_DIR"),
-            "cmd": cmd,
-        }
+        keys = (
+            "DYLD_INSERT_LIBRARIES", "DYLD_FORCE_FLAT_NAMESPACE", "OZAKI_EMULATE_FP64",
+            "OZAKI_S", "OZAKI_MIN_FLOPS", "OZAKI_FORCE_METAL", "OZAKI_VERBOSE",
+            "OZAKI_RESOURCE_PROFILE", "OZAKI_BUILD_DIR", "OZAKI_SHADER_DIR",
+        )
+        summary = {key: env.get(key) for key in keys}
+        summary.update(target=resolved_target, dylib=str(dylib_path), cmd=cmd)
         print(json.dumps(summary, indent=2, allow_nan=False))
         return 0
 

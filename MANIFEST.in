@@ -2,6 +2,7 @@ include LICENSE
 include Makefile
 include README.md
 include README_zh-CN.md
+include README_ja.md
 include CITATION.cff
 include build_manifest.json
 include pyproject.toml
@@ -18,6 +19,7 @@ prune dist
 prune .venv
 prune archive
 prune tools
+include tools/verify_build.py
 prune wrappers/python/metal_ozaki/_native
 global-exclude *.o *.a *.dylib *.so *.air *.metallib *.pyc *.pyo .DS_Store
 recursive-exclude * __pycache__

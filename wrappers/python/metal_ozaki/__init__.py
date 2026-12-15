@@ -1,128 +1,32 @@
-"""Python wrapper and verification tools for Metal-Ozaki-FP64."""
+"""FP64 matrix multiplication and linear solvers for Apple Silicon.
 
-from ._lib import (
-    OZAKI_ALPHA_GENERAL,
-    OZAKI_ALPHA_ONE,
-    OZAKI_ALPHA_POW2,
-    OZAKI_ALPHA_ZERO,
-    OZAKI_COL_MAJOR,
-    OZAKI_CRT_DF32,
-    OZAKI_CRT_EXACT_INT,
-    OZAKI_CRT_FIXED_MOD1_96,
-    OZAKI_CRT_FIXED_MOD1_128,
-    OZAKI_CRT_LIMB16,
-    OZAKI_DIST_CANCEL,
-    OZAKI_DIST_PHI,
-    OZAKI_DIST_UNIFORM,
-    OZAKI_ENCODE_NATIVE_F64,
-    OZAKI_ENCODE_U32_BITOPS,
-    OZAKI_NO_TRANS,
-    OZAKI_ROW_MAJOR,
-    OZAKI_SCALE_ACCU,
-    OZAKI_SCALE_FAST,
-    OZAKI_TRANS,
-    doctor,
-)
-from ._metal_profile import (
-    OZAKI_BACKEND_ACCELERATE,
-    OZAKI_BACKEND_AUTO,
-    OZAKI_BACKEND_CPU_NEON,
-    OZAKI_BACKEND_CPU_SME_NEON,
-    OZAKI_BACKEND_METAL,
-    OZAKI_BACKEND_OPENBLAS,
-    OZAKI_PRECISION_EMULATED_INT8,
-    OZAKI_PRECISION_NATIVE_FP64,
-    OZAKI_PRECISION_NONE,
-)
-from .api import (
-    compute_metrics,
-    decompose_alpha,
-    dgemm_blas_ref,
-    dgemm_mpfr,
-    dgemm_ref,
-    generate_cancel_pair,
-    generate_matrix,
-    kblock_test,
-    lib,
-    moduli_table,
-    soft_f64_add,
-    soft_f64_mul,
-)
-from .zgemm import (
-    OZAKI_CONJ_TRANS,
-    OZAKI_Z2M_MAX_MODULI,
-    OZAKI_ZGEMM_ALGO_2M,
-    OZAKI_ZGEMM_ALGO_4M,
-    OZAKI_ZGEMM_ALGO_AUTO,
-    PreparedB,
-    PreparedBComplex,
-    zgemm_mpfr,
-    zgemm_ref,
-)
-from .metal import MetalContext
-from .fastmm import gemm_fastmm
-from .mxp import solve_mxp
-from .zsolver import zcholesky, zlu_factor, zsolve
+Call gemm or solve directly to reuse a lazily created Metal context. Use
+`with MetalContext() as ctx` for an independent lifetime and memory policy.
+"""
 
-__version__ = "1.2.0"
+from ._abi import (
+    OZAKI_BACKEND_ACCELERATE, OZAKI_BACKEND_AUTO, OZAKI_BACKEND_CPU_NEON,
+    OZAKI_BACKEND_CPU_SME_NEON, OZAKI_BACKEND_METAL, OZAKI_BACKEND_OPENBLAS,
+    OZAKI_CHOL_GPU_DSYRK, OZAKI_COL_MAJOR, OZAKI_CONJ_TRANS, OZAKI_CRT_EXACT_INT,
+    OZAKI_CRT_LIMB16, OZAKI_NO_TRANS, OZAKI_PRECISION_EMULATED_INT8,
+    OZAKI_PRECISION_NATIVE_FP64, OZAKI_PRECISION_NONE, OZAKI_ROW_MAJOR,
+    OZAKI_SCALE_ACCU, OZAKI_SCALE_FAST, OZAKI_TRANS, OZAKI_Z2M_MAX_MODULI,
+    OZAKI_ZGEMM_ALGO_2M, OZAKI_ZGEMM_ALGO_4M, OZAKI_ZGEMM_ALGO_AUTO,
+    doctor, lib,
+)
+from .linalg import (
+    MetalContext, PreparedB, PreparedBComplex, cholesky, cholesky_solve,
+    close_default_context, default_context, dgemm, gemm, gemm_batched, gemm_fastmm,
+    lu_factor, lu_solve, metal_is_available, set_default_profile, solve, solve_mxp,
+    trim_workspace, zcholesky, zgemm, zlu_factor, zsolve,
+)
+
+__version__ = "2.0.0"
 
 __all__ = [
-    "__version__",
-    "MetalContext",
-    "OZAKI_ALPHA_GENERAL",
-    "OZAKI_ALPHA_ONE",
-    "OZAKI_ALPHA_POW2",
-    "OZAKI_ALPHA_ZERO",
-    "OZAKI_BACKEND_ACCELERATE",
-    "OZAKI_BACKEND_AUTO",
-    "OZAKI_BACKEND_CPU_NEON",
-    "OZAKI_BACKEND_CPU_SME_NEON",
-    "OZAKI_BACKEND_METAL",
-    "OZAKI_BACKEND_OPENBLAS",
-    "OZAKI_COL_MAJOR",
-    "OZAKI_CONJ_TRANS",
-    "OZAKI_CRT_DF32",
-    "OZAKI_CRT_EXACT_INT",
-    "OZAKI_CRT_FIXED_MOD1_96",
-    "OZAKI_CRT_FIXED_MOD1_128",
-    "OZAKI_CRT_LIMB16",
-    "OZAKI_DIST_CANCEL",
-    "OZAKI_DIST_PHI",
-    "OZAKI_DIST_UNIFORM",
-    "OZAKI_ENCODE_NATIVE_F64",
-    "OZAKI_ENCODE_U32_BITOPS",
-    "OZAKI_NO_TRANS",
-    "OZAKI_PRECISION_EMULATED_INT8",
-    "OZAKI_PRECISION_NATIVE_FP64",
-    "OZAKI_PRECISION_NONE",
-    "OZAKI_ROW_MAJOR",
-    "OZAKI_SCALE_ACCU",
-    "OZAKI_SCALE_FAST",
-    "OZAKI_TRANS",
-    "OZAKI_Z2M_MAX_MODULI",
-    "OZAKI_ZGEMM_ALGO_2M",
-    "OZAKI_ZGEMM_ALGO_4M",
-    "OZAKI_ZGEMM_ALGO_AUTO",
-    "PreparedB",
-    "PreparedBComplex",
-    "compute_metrics",
-    "decompose_alpha",
-    "dgemm_blas_ref",
-    "dgemm_mpfr",
-    "dgemm_ref",
-    "doctor",
-    "gemm_fastmm",
-    "generate_cancel_pair",
-    "generate_matrix",
-    "kblock_test",
-    "lib",
-    "moduli_table",
-    "soft_f64_add",
-    "soft_f64_mul",
-    "solve_mxp",
-    "zcholesky",
-    "zgemm_mpfr",
-    "zgemm_ref",
-    "zlu_factor",
-    "zsolve",
-]
+    "__version__", "MetalContext", "PreparedB", "PreparedBComplex",
+    "close_default_context", "default_context", "set_default_profile", "trim_workspace",
+    "gemm", "dgemm", "zgemm", "gemm_batched", "gemm_fastmm", "solve", "solve_mxp",
+    "lu_factor", "lu_solve", "cholesky", "cholesky_solve", "zlu_factor", "zcholesky",
+    "zsolve", "doctor", "lib", "metal_is_available",
+] + [name for name in globals() if name.startswith("OZAKI_")]

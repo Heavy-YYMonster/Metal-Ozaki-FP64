@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* ============================================================================
- * Phase 6: Hybrid GPU+CPU Complex Linear Solvers (ZPOTRF/ZPOTRS, ZGETRF/ZGETRS)
+ * Hybrid GPU+CPU Complex Linear Solvers (ZPOTRF/ZPOTRS, ZGETRF/ZGETRS)
  *
  * Conventions:
  * - Storage layout: ColMajor interleaved IEEE-754 binary64 complex pairs
@@ -91,7 +91,7 @@ int ozaki_metal_zpotrf(
     ozaki_zsolver_profile_t *out_profile);
 
 /* Solve A * X = B using lower Hermitian Cholesky factor L (L * L^H * X = B, ColMajor).
- * Returns 0 on success, -1 on invalid arguments. */
+ * Active B entries must not overlap L. Invalid arguments return -1 before any write. */
 int ozaki_metal_zpotrs(
     int n, int nrhs,
     const ozaki_complex64_t *L, int ldl,
@@ -109,7 +109,7 @@ int ozaki_metal_zgetrf(
     ozaki_zsolver_profile_t *out_profile);
 
 /* Solve A * X = B using LU factors from ozaki_metal_zgetrf (n x n ColMajor, 0-based ipiv).
- * Returns 0 on success, -1 on invalid arguments. */
+ * Active B entries must not overlap LU or the pivot array. Each i <= ipiv[i] < n. */
 int ozaki_metal_zgetrs(
     int n, int nrhs,
     const ozaki_complex64_t *LU, int lda,
@@ -119,17 +119,10 @@ int ozaki_metal_zgetrs(
 /* ============================================================================
  * OpenBLAS-Free Complex SME/NEON Panel & Triangular Primitives (ColMajor)
  *
- * Uses `ozaki_cpu_sme_neon_dgemm` (Gauss 3M / exact 4M split) when SME is
+ * Uses `ozaki_cpu_sme_neon_dgemm` (Gauss 3M / 4M split) when SME is
  * available and falls back to self-contained conflict-free NEON/GCD kernels
  * on non-SME Apple Silicon (zero OpenBLAS spin-pool contention, zero Accelerate).
  * ============================================================================ */
-
-int ozaki_sme_neon_zgemm(
-    int order, int trans_a, int trans_b,
-    int M, int N, int K,
-    ozaki_complex64_t alpha, const ozaki_complex64_t *A, int lda,
-    const ozaki_complex64_t *B, int ldb,
-    ozaki_complex64_t beta, ozaki_complex64_t *C, int ldc);
 
 int ozaki_sme_neon_zherk_lower(
     int n, int k,
@@ -171,7 +164,7 @@ int ozaki_sme_neon_ztrsm_left_lower_conjtrans(
     ozaki_complex64_t *B, int ldb);
 
 /* ============================================================================
- * Round 4 (Additive): Guarded Complex ZTRTRI, Native FP64 Streaming Residuals,
+ * Guarded Complex ZTRTRI, Native FP64 Streaming Residuals,
  * and Ozaki-II Mixed-Precision Iterative Refinement (ZGESV_IR & ZPOSV_IR)
  * ============================================================================ */
 
@@ -215,13 +208,14 @@ int ozaki_sme_neon_zresidual_herm_lower(
     ozaki_complex64_t *R, int ldr);
 
 /* Complex Ozaki-II Mixed-Precision Iterative Refinement (ZGESV_IR & ZPOSV_IR).
- * Factorizes a working copy of A using low Ozaki moduli count s_factor (default 9)
- * and refines X in native FP64 until HPL backward error <= target_hpl_err (default 0.01),
- * automatically falling back to s_fallback (default 18, ZTRTRI disabled) if ill-conditioned.
+ * Factorizes a working copy of A using low Ozaki moduli count s_factor (default 8)
+ * and refines X in native FP64 toward target_hpl_err (default 0.01), with automatic
+ * refactorization at s_fallback (default 18, ZTRTRI disabled) when eligible. The reported
+ * HPL backward error for the returned X is computed from its residual and may exceed the target.
  * Caller's input matrix A is preserved untouched; B is overwritten with solution X. */
 typedef struct {
     ozaki_zsolver_options_t solver_opts; /* Base complex solver options (nb, backends, lookahead, ...) */
-    int    s_factor;                     /* Low-precision factorization moduli count (0 => 9; 8..22) */
+    int    s_factor;                     /* Low-precision factorization moduli count (0 => 8; 8..22) */
     int    s_fallback;                   /* Auto-fallback moduli count (0 => 18; 15..22) */
     int    max_iters;                    /* Max IR refinement sweeps (0 => 10; 1..64) */
     double target_hpl_err;               /* Target HPL backward error (<=0 => 0.01) */
@@ -234,14 +228,14 @@ typedef struct {
     double solve_ms;
     double refine_ms;
     double fallback_ms;
-    double final_hpl_err;
-    int    iterations;
+    double final_hpl_err; /* Maximum explicit HPL backward error across returned RHS columns. */
+    int    iterations; /* Max steps per RHS, plus any full-precision fallback sweeps. */
     int    used_s_factor;
     int    fell_back_full_s;
     ozaki_zsolver_profile_t factor_profile;
 } ozaki_zir_info_t;
 
-/* Initialize default complex IR options (s_factor=9, s_fallback=18, max_iters=10,
+/* Initialize default complex IR options (s_factor=8, s_fallback=18, max_iters=10,
  * target_hpl_err=0.01, use_gpu_residual=0, METAL trailing, lookahead=1). */
 void ozaki_zir_options_init(ozaki_zir_options_t *opts);
 

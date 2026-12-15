@@ -1,7 +1,6 @@
 #ifndef OZAKI_MLX_PRIMITIVE_H
 #define OZAKI_MLX_PRIMITIVE_H
 
-#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -26,25 +25,9 @@ namespace ozaki::mlx_ext {
  *        2D: (M, K, 2) @ (K, N, 2) -> (M, N, 2)
  *        3D: (B, M, K, 2) @ (B, K, N, 2) -> (B, M, N, 2)
  *
- * Execution & synchronization architecture:
- *   - On MLX >= 0.24 (`mlx/backend/cpu/encoder.h` + `default_stream`), GPU-mode
- *     `fp64_matmul` calls (`use_metal_gpu == true`) are orchestrated through
- *     MLX's native thread-local `cpu::CommandEncoder::dispatch(...)` and MLX's
- *     own `Fence`/`Event` scheduler, while executing 100% zero-copy on Apple
- *     Metal GPU via `ozaki_metal_dgemm_mtl_buffers(...)` against MLX's unified
- *     `MTLStorageModeShared` `id<MTLBuffer>` handles. Because `eval_impl` never
- *     blocks mid-tape and allocates zero auxiliary Metal stream pools, arbitrary
- *     cross-stream GPU/CPU DAGs, deep multi-layer MLP `vjp`, multi-output
- *     `mx.eval`, `mx.async_eval`, `mx.compile`, and multi-threaded evaluation
- *     are deadlock-free by construction across MLX 0.24..0.32+.
- *   - On legacy MLX builds lacking `cpu/encoder.h` / `default_stream` (or
- *     direct `eval_gpu` calls), synchronizes MLX's active Metal stream before
- *     calling `ozaki_metal_dgemm_mtl_buffers(...)`. C++ callers on MLX >= 0.24
- *     should construct nodes via `fp64_matmul(...)` rather than instantiating
- *     `OzakiFP64Matmul` directly on a `Device::gpu` stream.
- *   - On explicit CPU streams (`use_metal_gpu == false`), dispatches cleanly to
- *     the Option A resolved native FP64 CPU BLAS backend
- *     (`OpenBLAS -> dlsym Accelerate -> slim C11`).
+ * MLX schedules the primitive on a CPU encoder for both routes. A Metal
+ * request uses the caller's shared buffers after upstream fences complete.
+ * Create nodes through fp64_matmul so the CPU and GPU queues are ordered.
  */
 class OzakiFP64Matmul : public mlx::core::Primitive {
  public:
@@ -54,21 +37,7 @@ class OzakiFP64Matmul : public mlx::core::Primitive {
       int scale_mode,
       bool transpose_a,
       bool transpose_b,
-      bool use_metal_gpu);
-
-  OzakiFP64Matmul(
-      mlx::core::Stream stream,
-      int s,
-      int scale_mode,
-      bool transpose_a,
-      bool transpose_b)
-      : OzakiFP64Matmul(
-            stream,
-            s,
-            scale_mode,
-            transpose_a,
-            transpose_b,
-            stream.device.type == mlx::core::Device::gpu) {}
+      int backend);
 
   void eval_cpu(
       const std::vector<mlx::core::array>& inputs,
@@ -91,20 +60,12 @@ class OzakiFP64Matmul : public mlx::core::Primitive {
 
   const char* name() const override { return "OzakiFP64Matmul"; }
 
-  void print(std::ostream& os);
-
-  int s() const noexcept { return s_; }
-  int scale_mode() const noexcept { return scale_mode_; }
-  bool transpose_a() const noexcept { return transpose_a_; }
-  bool transpose_b() const noexcept { return transpose_b_; }
-  bool use_metal_gpu() const noexcept { return use_metal_gpu_; }
-
  private:
   int s_;
   int scale_mode_;
   bool transpose_a_;
   bool transpose_b_;
-  bool use_metal_gpu_;
+  int backend_;
 };
 
 mlx::core::array fp64_matmul(
@@ -114,7 +75,8 @@ mlx::core::array fp64_matmul(
     int scale_mode = 0,
     bool transpose_a = false,
     bool transpose_b = false,
-    mlx::core::StreamOrDevice stream = {});
+    mlx::core::StreamOrDevice stream = {},
+    int backend = 0);
 
 struct BackendInfo {
   bool metal_available;

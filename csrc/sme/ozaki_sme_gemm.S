@@ -42,6 +42,51 @@
     .cfi_restore b14
 .endm
 
+/* Load or store four Q registers per row, stride in x4. */
+.macro neon_tile_4x4q op
+    mov x10, x3
+    \op q0,  q1,  [x10]
+    \op q2,  q3,  [x10, #32]
+    add x10, x10, x4
+    \op q4,  q5,  [x10]
+    \op q6,  q7,  [x10, #32]
+    add x10, x10, x4
+    \op q8,  q9,  [x10]
+    \op q10, q11, [x10, #32]
+    add x10, x10, x4
+    \op q12, q13, [x10]
+    \op q14, q15, [x10, #32]
+.endm
+
+.macro neon_tile_5x4q op
+    neon_tile_4x4q \op
+    add x10, x10, x4
+    \op q16, q17, [x10]
+    \op q18, q19, [x10, #32]
+.endm
+
+/* One packed row update. The suffix names the first of four B registers. */
+.macro fmla_2d_b12 a, c0, c1, c2, c3
+    fmla \c0\().2d, v12.2d, \a
+    fmla \c1\().2d, v13.2d, \a
+    fmla \c2\().2d, v14.2d, \a
+    fmla \c3\().2d, v15.2d, \a
+.endm
+
+.macro fmla_2d_b24 a, c0, c1, c2, c3
+    fmla \c0\().2d, v24.2d, \a
+    fmla \c1\().2d, v25.2d, \a
+    fmla \c2\().2d, v26.2d, \a
+    fmla \c3\().2d, v27.2d, \a
+.endm
+
+.macro fmla_2d_b28 a, c0, c1, c2, c3
+    fmla \c0\().2d, v28.2d, \a
+    fmla \c1\().2d, v29.2d, \a
+    fmla \c2\().2d, v30.2d, \a
+    fmla \c3\().2d, v31.2d, \a
+.endm
+
 /* void ozaki_neon_f64_5x8(size_t kc, const double *a, const double *b,
  *                         double *acc, size_t acc_ld, int continuation);
  *
@@ -57,43 +102,12 @@ _ozaki_neon_f64_5x8:
     neon_save_v8_v15
     lsl x4, x4, #3
     cbz w5, L5x8_zero
-    mov x10, x3
-    ldp q0,  q1,  [x10]
-    ldp q2,  q3,  [x10, #32]
-    add x10, x10, x4
-    ldp q4,  q5,  [x10]
-    ldp q6,  q7,  [x10, #32]
-    add x10, x10, x4
-    ldp q8,  q9,  [x10]
-    ldp q10, q11, [x10, #32]
-    add x10, x10, x4
-    ldp q12, q13, [x10]
-    ldp q14, q15, [x10, #32]
-    add x10, x10, x4
-    ldp q16, q17, [x10]
-    ldp q18, q19, [x10, #32]
+    neon_tile_5x4q ldp
     b L5x8_check_k
 L5x8_zero:
-    movi v0.2d,  #0
-    movi v1.2d,  #0
-    movi v2.2d,  #0
-    movi v3.2d,  #0
-    movi v4.2d,  #0
-    movi v5.2d,  #0
-    movi v6.2d,  #0
-    movi v7.2d,  #0
-    movi v8.2d,  #0
-    movi v9.2d,  #0
-    movi v10.2d, #0
-    movi v11.2d, #0
-    movi v12.2d, #0
-    movi v13.2d, #0
-    movi v14.2d, #0
-    movi v15.2d, #0
-    movi v16.2d, #0
-    movi v17.2d, #0
-    movi v18.2d, #0
-    movi v19.2d, #0
+.irp reg, v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13,v14,v15,v16,v17,v18,v19
+    movi \reg\().2d, #0
+.endr
 L5x8_check_k:
     cbz x0, L5x8_store
     lsr x9, x0, #1
@@ -107,92 +121,47 @@ L5x8_check_k:
 .p2align 4
 L5x8_loop:
     ldp q28, q29, [x2, #128]
-    fmla v0.2d,  v24.2d, v20.d[0]
-    fmla v1.2d,  v25.2d, v20.d[0]
-    fmla v2.2d,  v26.2d, v20.d[0]
-    fmla v3.2d,  v27.2d, v20.d[0]
+    fmla_2d_b24 v20.d[0], v0, v1, v2, v3
 
     ldp q30, q31, [x2, #160]
-    fmla v4.2d,  v24.2d, v20.d[1]
-    fmla v5.2d,  v25.2d, v20.d[1]
-    fmla v6.2d,  v26.2d, v20.d[1]
-    fmla v7.2d,  v27.2d, v20.d[1]
+    fmla_2d_b24 v20.d[1], v4, v5, v6, v7
 
     ldr q20, [x1, #128]
     ldr d23, [x1, #160]
-    fmla v8.2d,  v24.2d, v21.d[0]
-    fmla v9.2d,  v25.2d, v21.d[0]
-    fmla v10.2d, v26.2d, v21.d[0]
-    fmla v11.2d, v27.2d, v21.d[0]
+    fmla_2d_b24 v21.d[0], v8, v9, v10, v11
 
-    fmla v12.2d, v24.2d, v21.d[1]
-    fmla v13.2d, v25.2d, v21.d[1]
-    fmla v14.2d, v26.2d, v21.d[1]
-    fmla v15.2d, v27.2d, v21.d[1]
+    fmla_2d_b24 v21.d[1], v12, v13, v14, v15
 
     ldr q21, [x1, #144]
     add x1, x1, #256
     add x2, x2, #256
-    fmla v16.2d, v24.2d, v22.d[0]
-    fmla v17.2d, v25.2d, v22.d[0]
-    fmla v18.2d, v26.2d, v22.d[0]
-    fmla v19.2d, v27.2d, v22.d[0]
+    fmla_2d_b24 v22.d[0], v16, v17, v18, v19
 
     subs x9, x9, #1
     b.eq L5x8_drain
 
     ldp q24, q25, [x2]
-    fmla v0.2d,  v28.2d, v20.d[0]
-    fmla v1.2d,  v29.2d, v20.d[0]
-    fmla v2.2d,  v30.2d, v20.d[0]
-    fmla v3.2d,  v31.2d, v20.d[0]
+    fmla_2d_b28 v20.d[0], v0, v1, v2, v3
 
     ldp q26, q27, [x2, #32]
-    fmla v4.2d,  v28.2d, v20.d[1]
-    fmla v5.2d,  v29.2d, v20.d[1]
-    fmla v6.2d,  v30.2d, v20.d[1]
-    fmla v7.2d,  v31.2d, v20.d[1]
+    fmla_2d_b28 v20.d[1], v4, v5, v6, v7
 
     ldr q20, [x1]
     ldr d22, [x1, #32]
-    fmla v8.2d,  v28.2d, v21.d[0]
-    fmla v9.2d,  v29.2d, v21.d[0]
-    fmla v10.2d, v30.2d, v21.d[0]
-    fmla v11.2d, v31.2d, v21.d[0]
+    fmla_2d_b28 v21.d[0], v8, v9, v10, v11
 
-    fmla v12.2d, v28.2d, v21.d[1]
-    fmla v13.2d, v29.2d, v21.d[1]
-    fmla v14.2d, v30.2d, v21.d[1]
-    fmla v15.2d, v31.2d, v21.d[1]
+    fmla_2d_b28 v21.d[1], v12, v13, v14, v15
 
     ldr q21, [x1, #16]
-    fmla v16.2d, v28.2d, v23.d[0]
-    fmla v17.2d, v29.2d, v23.d[0]
-    fmla v18.2d, v30.2d, v23.d[0]
-    fmla v19.2d, v31.2d, v23.d[0]
+    fmla_2d_b28 v23.d[0], v16, v17, v18, v19
     b L5x8_loop
 
 L5x8_drain:
-    fmla v0.2d,  v28.2d, v20.d[0]
-    fmla v1.2d,  v29.2d, v20.d[0]
-    fmla v2.2d,  v30.2d, v20.d[0]
-    fmla v3.2d,  v31.2d, v20.d[0]
-    fmla v4.2d,  v28.2d, v20.d[1]
-    fmla v5.2d,  v29.2d, v20.d[1]
-    fmla v6.2d,  v30.2d, v20.d[1]
-    fmla v7.2d,  v31.2d, v20.d[1]
-    fmla v8.2d,  v28.2d, v21.d[0]
-    fmla v9.2d,  v29.2d, v21.d[0]
-    fmla v10.2d, v30.2d, v21.d[0]
-    fmla v11.2d, v31.2d, v21.d[0]
-    fmla v12.2d, v28.2d, v21.d[1]
-    fmla v13.2d, v29.2d, v21.d[1]
-    fmla v14.2d, v30.2d, v21.d[1]
-    fmla v15.2d, v31.2d, v21.d[1]
-    fmla v16.2d, v28.2d, v23.d[0]
-    fmla v17.2d, v29.2d, v23.d[0]
-    fmla v18.2d, v30.2d, v23.d[0]
-    fmla v19.2d, v31.2d, v23.d[0]
+    fmla_2d_b28 v20.d[0], v0, v1, v2, v3
+    fmla_2d_b28 v20.d[1], v4, v5, v6, v7
+    fmla_2d_b28 v21.d[0], v8, v9, v10, v11
+    fmla_2d_b28 v21.d[1], v12, v13, v14, v15
+    fmla_2d_b28 v23.d[0], v16, v17, v18, v19
     tbz x0, #0, L5x8_store
 
 L5x8_tail:
@@ -200,43 +169,14 @@ L5x8_tail:
     ldp q26, q27, [x2, #32]
     ldp q20, q21, [x1]
     ldr d22,      [x1, #32]
-    fmla v0.2d,  v24.2d, v20.d[0]
-    fmla v1.2d,  v25.2d, v20.d[0]
-    fmla v2.2d,  v26.2d, v20.d[0]
-    fmla v3.2d,  v27.2d, v20.d[0]
-    fmla v4.2d,  v24.2d, v20.d[1]
-    fmla v5.2d,  v25.2d, v20.d[1]
-    fmla v6.2d,  v26.2d, v20.d[1]
-    fmla v7.2d,  v27.2d, v20.d[1]
-    fmla v8.2d,  v24.2d, v21.d[0]
-    fmla v9.2d,  v25.2d, v21.d[0]
-    fmla v10.2d, v26.2d, v21.d[0]
-    fmla v11.2d, v27.2d, v21.d[0]
-    fmla v12.2d, v24.2d, v21.d[1]
-    fmla v13.2d, v25.2d, v21.d[1]
-    fmla v14.2d, v26.2d, v21.d[1]
-    fmla v15.2d, v27.2d, v21.d[1]
-    fmla v16.2d, v24.2d, v22.d[0]
-    fmla v17.2d, v25.2d, v22.d[0]
-    fmla v18.2d, v26.2d, v22.d[0]
-    fmla v19.2d, v27.2d, v22.d[0]
+    fmla_2d_b24 v20.d[0], v0, v1, v2, v3
+    fmla_2d_b24 v20.d[1], v4, v5, v6, v7
+    fmla_2d_b24 v21.d[0], v8, v9, v10, v11
+    fmla_2d_b24 v21.d[1], v12, v13, v14, v15
+    fmla_2d_b24 v22.d[0], v16, v17, v18, v19
 
 L5x8_store:
-    mov x10, x3
-    stp q0,  q1,  [x10]
-    stp q2,  q3,  [x10, #32]
-    add x10, x10, x4
-    stp q4,  q5,  [x10]
-    stp q6,  q7,  [x10, #32]
-    add x10, x10, x4
-    stp q8,  q9,  [x10]
-    stp q10, q11, [x10, #32]
-    add x10, x10, x4
-    stp q12, q13, [x10]
-    stp q14, q15, [x10, #32]
-    add x10, x10, x4
-    stp q16, q17, [x10]
-    stp q18, q19, [x10, #32]
+    neon_tile_5x4q stp
     neon_restore_v8_v15
     ret
     .cfi_endproc
@@ -275,30 +215,9 @@ _ozaki_neon_f64_6x8:
     ldp q30, q31, [x10, #32]
     b L6x8_check_k
 L6x8_zero:
-    movi v0.2d,  #0
-    movi v1.2d,  #0
-    movi v2.2d,  #0
-    movi v3.2d,  #0
-    movi v4.2d,  #0
-    movi v5.2d,  #0
-    movi v6.2d,  #0
-    movi v7.2d,  #0
-    movi v16.2d, #0
-    movi v17.2d, #0
-    movi v18.2d, #0
-    movi v19.2d, #0
-    movi v20.2d, #0
-    movi v21.2d, #0
-    movi v22.2d, #0
-    movi v23.2d, #0
-    movi v24.2d, #0
-    movi v25.2d, #0
-    movi v26.2d, #0
-    movi v27.2d, #0
-    movi v28.2d, #0
-    movi v29.2d, #0
-    movi v30.2d, #0
-    movi v31.2d, #0
+.irp reg, v0,v1,v2,v3,v4,v5,v6,v7,v16,v17,v18,v19,v20,v21,v22,v23,v24,v25,v26,v27,v28,v29,v30,v31
+    movi \reg\().2d, #0
+.endr
 L6x8_check_k:
     cbz x0, L6x8_store
     lsr x9, x0, #1
@@ -310,62 +229,26 @@ L6x8_loop:
     ldr q10,      [x1, #32]
     ldp q12, q13, [x2]
     ldp q14, q15, [x2, #32]
-    fmla v0.2d,  v12.2d, v8.d[0]
-    fmla v1.2d,  v13.2d, v8.d[0]
-    fmla v2.2d,  v14.2d, v8.d[0]
-    fmla v3.2d,  v15.2d, v8.d[0]
-    fmla v4.2d,  v12.2d, v8.d[1]
-    fmla v5.2d,  v13.2d, v8.d[1]
-    fmla v6.2d,  v14.2d, v8.d[1]
-    fmla v7.2d,  v15.2d, v8.d[1]
+    fmla_2d_b12 v8.d[0], v0, v1, v2, v3
+    fmla_2d_b12 v8.d[1], v4, v5, v6, v7
     ldr q11,      [x1, #128]
-    fmla v16.2d, v12.2d, v9.d[0]
-    fmla v17.2d, v13.2d, v9.d[0]
-    fmla v18.2d, v14.2d, v9.d[0]
-    fmla v19.2d, v15.2d, v9.d[0]
-    fmla v20.2d, v12.2d, v9.d[1]
-    fmla v21.2d, v13.2d, v9.d[1]
-    fmla v22.2d, v14.2d, v9.d[1]
-    fmla v23.2d, v15.2d, v9.d[1]
+    fmla_2d_b12 v9.d[0], v16, v17, v18, v19
+    fmla_2d_b12 v9.d[1], v20, v21, v22, v23
     ldr q8,       [x1, #144]
-    fmla v24.2d, v12.2d, v10.d[0]
-    fmla v25.2d, v13.2d, v10.d[0]
-    fmla v26.2d, v14.2d, v10.d[0]
-    fmla v27.2d, v15.2d, v10.d[0]
+    fmla_2d_b12 v10.d[0], v24, v25, v26, v27
     ldr q9,       [x1, #160]
-    fmla v28.2d, v12.2d, v10.d[1]
-    fmla v29.2d, v13.2d, v10.d[1]
-    fmla v30.2d, v14.2d, v10.d[1]
-    fmla v31.2d, v15.2d, v10.d[1]
+    fmla_2d_b12 v10.d[1], v28, v29, v30, v31
 
     ldp q12, q13, [x2, #128]
     ldp q14, q15, [x2, #160]
     add x1, x1, #256
     add x2, x2, #256
-    fmla v0.2d,  v12.2d, v11.d[0]
-    fmla v1.2d,  v13.2d, v11.d[0]
-    fmla v2.2d,  v14.2d, v11.d[0]
-    fmla v3.2d,  v15.2d, v11.d[0]
-    fmla v4.2d,  v12.2d, v11.d[1]
-    fmla v5.2d,  v13.2d, v11.d[1]
-    fmla v6.2d,  v14.2d, v11.d[1]
-    fmla v7.2d,  v15.2d, v11.d[1]
-    fmla v16.2d, v12.2d, v8.d[0]
-    fmla v17.2d, v13.2d, v8.d[0]
-    fmla v18.2d, v14.2d, v8.d[0]
-    fmla v19.2d, v15.2d, v8.d[0]
-    fmla v20.2d, v12.2d, v8.d[1]
-    fmla v21.2d, v13.2d, v8.d[1]
-    fmla v22.2d, v14.2d, v8.d[1]
-    fmla v23.2d, v15.2d, v8.d[1]
-    fmla v24.2d, v12.2d, v9.d[0]
-    fmla v25.2d, v13.2d, v9.d[0]
-    fmla v26.2d, v14.2d, v9.d[0]
-    fmla v27.2d, v15.2d, v9.d[0]
-    fmla v28.2d, v12.2d, v9.d[1]
-    fmla v29.2d, v13.2d, v9.d[1]
-    fmla v30.2d, v14.2d, v9.d[1]
-    fmla v31.2d, v15.2d, v9.d[1]
+    fmla_2d_b12 v11.d[0], v0, v1, v2, v3
+    fmla_2d_b12 v11.d[1], v4, v5, v6, v7
+    fmla_2d_b12 v8.d[0], v16, v17, v18, v19
+    fmla_2d_b12 v8.d[1], v20, v21, v22, v23
+    fmla_2d_b12 v9.d[0], v24, v25, v26, v27
+    fmla_2d_b12 v9.d[1], v28, v29, v30, v31
     subs x9, x9, #1
     b.ne L6x8_loop
     tbz x0, #0, L6x8_store
@@ -375,30 +258,12 @@ L6x8_tail:
     ldr q10,      [x1, #32]
     ldp q12, q13, [x2]
     ldp q14, q15, [x2, #32]
-    fmla v0.2d,  v12.2d, v8.d[0]
-    fmla v1.2d,  v13.2d, v8.d[0]
-    fmla v2.2d,  v14.2d, v8.d[0]
-    fmla v3.2d,  v15.2d, v8.d[0]
-    fmla v4.2d,  v12.2d, v8.d[1]
-    fmla v5.2d,  v13.2d, v8.d[1]
-    fmla v6.2d,  v14.2d, v8.d[1]
-    fmla v7.2d,  v15.2d, v8.d[1]
-    fmla v16.2d, v12.2d, v9.d[0]
-    fmla v17.2d, v13.2d, v9.d[0]
-    fmla v18.2d, v14.2d, v9.d[0]
-    fmla v19.2d, v15.2d, v9.d[0]
-    fmla v20.2d, v12.2d, v9.d[1]
-    fmla v21.2d, v13.2d, v9.d[1]
-    fmla v22.2d, v14.2d, v9.d[1]
-    fmla v23.2d, v15.2d, v9.d[1]
-    fmla v24.2d, v12.2d, v10.d[0]
-    fmla v25.2d, v13.2d, v10.d[0]
-    fmla v26.2d, v14.2d, v10.d[0]
-    fmla v27.2d, v15.2d, v10.d[0]
-    fmla v28.2d, v12.2d, v10.d[1]
-    fmla v29.2d, v13.2d, v10.d[1]
-    fmla v30.2d, v14.2d, v10.d[1]
-    fmla v31.2d, v15.2d, v10.d[1]
+    fmla_2d_b12 v8.d[0], v0, v1, v2, v3
+    fmla_2d_b12 v8.d[1], v4, v5, v6, v7
+    fmla_2d_b12 v9.d[0], v16, v17, v18, v19
+    fmla_2d_b12 v9.d[1], v20, v21, v22, v23
+    fmla_2d_b12 v10.d[0], v24, v25, v26, v27
+    fmla_2d_b12 v10.d[1], v28, v29, v30, v31
 
 L6x8_store:
     mov x10, x3
@@ -437,36 +302,12 @@ _ozaki_neon_f64_4x8:
     neon_save_v8_v15
     lsl x4, x4, #3
     cbz w5, L4x8_zero
-    mov x10, x3
-    ldp q0,  q1,  [x10]
-    ldp q2,  q3,  [x10, #32]
-    add x10, x10, x4
-    ldp q4,  q5,  [x10]
-    ldp q6,  q7,  [x10, #32]
-    add x10, x10, x4
-    ldp q8,  q9,  [x10]
-    ldp q10, q11, [x10, #32]
-    add x10, x10, x4
-    ldp q12, q13, [x10]
-    ldp q14, q15, [x10, #32]
+    neon_tile_4x4q ldp
     b L4x8_check_k
 L4x8_zero:
-    movi v0.2d,  #0
-    movi v1.2d,  #0
-    movi v2.2d,  #0
-    movi v3.2d,  #0
-    movi v4.2d,  #0
-    movi v5.2d,  #0
-    movi v6.2d,  #0
-    movi v7.2d,  #0
-    movi v8.2d,  #0
-    movi v9.2d,  #0
-    movi v10.2d, #0
-    movi v11.2d, #0
-    movi v12.2d, #0
-    movi v13.2d, #0
-    movi v14.2d, #0
-    movi v15.2d, #0
+.irp reg, v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13,v14,v15
+    movi \reg\().2d, #0
+.endr
 L4x8_check_k:
     cbz x0, L4x8_store
     lsr x9, x0, #1
@@ -479,110 +320,51 @@ L4x8_check_k:
 .p2align 4
 L4x8_loop:
     ldp q28, q29, [x2, #128]
-    fmla v0.2d,  v24.2d, v20.d[0]
-    fmla v1.2d,  v25.2d, v20.d[0]
-    fmla v2.2d,  v26.2d, v20.d[0]
-    fmla v3.2d,  v27.2d, v20.d[0]
+    fmla_2d_b24 v20.d[0], v0, v1, v2, v3
 
     ldp q30, q31, [x2, #160]
-    fmla v4.2d,  v24.2d, v20.d[1]
-    fmla v5.2d,  v25.2d, v20.d[1]
-    fmla v6.2d,  v26.2d, v20.d[1]
-    fmla v7.2d,  v27.2d, v20.d[1]
+    fmla_2d_b24 v20.d[1], v4, v5, v6, v7
 
     ldp q22, q23, [x1, #128]
-    fmla v8.2d,  v24.2d, v21.d[0]
-    fmla v9.2d,  v25.2d, v21.d[0]
-    fmla v10.2d, v26.2d, v21.d[0]
-    fmla v11.2d, v27.2d, v21.d[0]
+    fmla_2d_b24 v21.d[0], v8, v9, v10, v11
 
     add x1, x1, #256
     add x2, x2, #256
-    fmla v12.2d, v24.2d, v21.d[1]
-    fmla v13.2d, v25.2d, v21.d[1]
-    fmla v14.2d, v26.2d, v21.d[1]
-    fmla v15.2d, v27.2d, v21.d[1]
+    fmla_2d_b24 v21.d[1], v12, v13, v14, v15
 
     subs x9, x9, #1
     b.eq L4x8_drain
 
     ldp q24, q25, [x2]
-    fmla v0.2d,  v28.2d, v22.d[0]
-    fmla v1.2d,  v29.2d, v22.d[0]
-    fmla v2.2d,  v30.2d, v22.d[0]
-    fmla v3.2d,  v31.2d, v22.d[0]
+    fmla_2d_b28 v22.d[0], v0, v1, v2, v3
 
     ldp q26, q27, [x2, #32]
-    fmla v4.2d,  v28.2d, v22.d[1]
-    fmla v5.2d,  v29.2d, v22.d[1]
-    fmla v6.2d,  v30.2d, v22.d[1]
-    fmla v7.2d,  v31.2d, v22.d[1]
+    fmla_2d_b28 v22.d[1], v4, v5, v6, v7
 
     ldp q20, q21, [x1]
-    fmla v8.2d,  v28.2d, v23.d[0]
-    fmla v9.2d,  v29.2d, v23.d[0]
-    fmla v10.2d, v30.2d, v23.d[0]
-    fmla v11.2d, v31.2d, v23.d[0]
+    fmla_2d_b28 v23.d[0], v8, v9, v10, v11
 
-    fmla v12.2d, v28.2d, v23.d[1]
-    fmla v13.2d, v29.2d, v23.d[1]
-    fmla v14.2d, v30.2d, v23.d[1]
-    fmla v15.2d, v31.2d, v23.d[1]
+    fmla_2d_b28 v23.d[1], v12, v13, v14, v15
     b L4x8_loop
 
 L4x8_drain:
-    fmla v0.2d,  v28.2d, v22.d[0]
-    fmla v1.2d,  v29.2d, v22.d[0]
-    fmla v2.2d,  v30.2d, v22.d[0]
-    fmla v3.2d,  v31.2d, v22.d[0]
-    fmla v4.2d,  v28.2d, v22.d[1]
-    fmla v5.2d,  v29.2d, v22.d[1]
-    fmla v6.2d,  v30.2d, v22.d[1]
-    fmla v7.2d,  v31.2d, v22.d[1]
-    fmla v8.2d,  v28.2d, v23.d[0]
-    fmla v9.2d,  v29.2d, v23.d[0]
-    fmla v10.2d, v30.2d, v23.d[0]
-    fmla v11.2d, v31.2d, v23.d[0]
-    fmla v12.2d, v28.2d, v23.d[1]
-    fmla v13.2d, v29.2d, v23.d[1]
-    fmla v14.2d, v30.2d, v23.d[1]
-    fmla v15.2d, v31.2d, v23.d[1]
+    fmla_2d_b28 v22.d[0], v0, v1, v2, v3
+    fmla_2d_b28 v22.d[1], v4, v5, v6, v7
+    fmla_2d_b28 v23.d[0], v8, v9, v10, v11
+    fmla_2d_b28 v23.d[1], v12, v13, v14, v15
     tbz x0, #0, L4x8_store
 
 L4x8_tail:
     ldp q24, q25, [x2]
     ldp q26, q27, [x2, #32]
     ldp q20, q21, [x1]
-    fmla v0.2d,  v24.2d, v20.d[0]
-    fmla v1.2d,  v25.2d, v20.d[0]
-    fmla v2.2d,  v26.2d, v20.d[0]
-    fmla v3.2d,  v27.2d, v20.d[0]
-    fmla v4.2d,  v24.2d, v20.d[1]
-    fmla v5.2d,  v25.2d, v20.d[1]
-    fmla v6.2d,  v26.2d, v20.d[1]
-    fmla v7.2d,  v27.2d, v20.d[1]
-    fmla v8.2d,  v24.2d, v21.d[0]
-    fmla v9.2d,  v25.2d, v21.d[0]
-    fmla v10.2d, v26.2d, v21.d[0]
-    fmla v11.2d, v27.2d, v21.d[0]
-    fmla v12.2d, v24.2d, v21.d[1]
-    fmla v13.2d, v25.2d, v21.d[1]
-    fmla v14.2d, v26.2d, v21.d[1]
-    fmla v15.2d, v27.2d, v21.d[1]
+    fmla_2d_b24 v20.d[0], v0, v1, v2, v3
+    fmla_2d_b24 v20.d[1], v4, v5, v6, v7
+    fmla_2d_b24 v21.d[0], v8, v9, v10, v11
+    fmla_2d_b24 v21.d[1], v12, v13, v14, v15
 
 L4x8_store:
-    mov x10, x3
-    stp q0,  q1,  [x10]
-    stp q2,  q3,  [x10, #32]
-    add x10, x10, x4
-    stp q4,  q5,  [x10]
-    stp q6,  q7,  [x10, #32]
-    add x10, x10, x4
-    stp q8,  q9,  [x10]
-    stp q10, q11, [x10, #32]
-    add x10, x10, x4
-    stp q12, q13, [x10]
-    stp q14, q15, [x10, #32]
+    neon_tile_4x4q stp
     neon_restore_v8_v15
     ret
     .cfi_endproc
@@ -597,6 +379,21 @@ L4x8_store:
  * 8x8 (16 accs) accelerates nr=8..15 partial column edges.
  * ============================================================================ */
 
+/* One packed row update. The suffix names the first of four B registers. */
+.macro fmla_4s_b24 a, c0, c1, c2, c3
+    fmla \c0\().4s, v24.4s, \a
+    fmla \c1\().4s, v25.4s, \a
+    fmla \c2\().4s, v26.4s, \a
+    fmla \c3\().4s, v27.4s, \a
+.endm
+
+.macro fmla_4s_b28 a, c0, c1, c2, c3
+    fmla \c0\().4s, v28.4s, \a
+    fmla \c1\().4s, v29.4s, \a
+    fmla \c2\().4s, v30.4s, \a
+    fmla \c3\().4s, v31.4s, \a
+.endm
+
 /* void ozaki_neon_f32_5x16(size_t kc, const float *a, const float *b,
  *                          float *acc, size_t acc_ld, int continuation);
  * Strictly bounded reads: 5 floats A (20B), 16 floats B (64B). */
@@ -608,43 +405,12 @@ _ozaki_neon_f32_5x16:
     neon_save_v8_v15
     lsl x4, x4, #2
     cbz w5, Lf32_5x16_zero
-    mov x10, x3
-    ldp q0,  q1,  [x10]
-    ldp q2,  q3,  [x10, #32]
-    add x10, x10, x4
-    ldp q4,  q5,  [x10]
-    ldp q6,  q7,  [x10, #32]
-    add x10, x10, x4
-    ldp q8,  q9,  [x10]
-    ldp q10, q11, [x10, #32]
-    add x10, x10, x4
-    ldp q12, q13, [x10]
-    ldp q14, q15, [x10, #32]
-    add x10, x10, x4
-    ldp q16, q17, [x10]
-    ldp q18, q19, [x10, #32]
+    neon_tile_5x4q ldp
     b Lf32_5x16_check_k
 Lf32_5x16_zero:
-    movi v0.4s,  #0
-    movi v1.4s,  #0
-    movi v2.4s,  #0
-    movi v3.4s,  #0
-    movi v4.4s,  #0
-    movi v5.4s,  #0
-    movi v6.4s,  #0
-    movi v7.4s,  #0
-    movi v8.4s,  #0
-    movi v9.4s,  #0
-    movi v10.4s, #0
-    movi v11.4s, #0
-    movi v12.4s, #0
-    movi v13.4s, #0
-    movi v14.4s, #0
-    movi v15.4s, #0
-    movi v16.4s, #0
-    movi v17.4s, #0
-    movi v18.4s, #0
-    movi v19.4s, #0
+.irp reg, v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13,v14,v15,v16,v17,v18,v19
+    movi \reg\().4s, #0
+.endr
 Lf32_5x16_check_k:
     cbz x0, Lf32_5x16_store
     lsr x9, x0, #1
@@ -658,90 +424,45 @@ Lf32_5x16_check_k:
 .p2align 4
 Lf32_5x16_loop:
     ldp q28, q29, [x2, #128]
-    fmla v0.4s,  v24.4s, v20.s[0]
-    fmla v1.4s,  v25.4s, v20.s[0]
-    fmla v2.4s,  v26.4s, v20.s[0]
-    fmla v3.4s,  v27.4s, v20.s[0]
+    fmla_4s_b24 v20.s[0], v0, v1, v2, v3
 
     ldp q30, q31, [x2, #160]
-    fmla v4.4s,  v24.4s, v20.s[1]
-    fmla v5.4s,  v25.4s, v20.s[1]
-    fmla v6.4s,  v26.4s, v20.s[1]
-    fmla v7.4s,  v27.4s, v20.s[1]
+    fmla_4s_b24 v20.s[1], v4, v5, v6, v7
 
     ldr q22,      [x1, #128]
     ldr s23,      [x1, #144]
-    fmla v8.4s,  v24.4s, v20.s[2]
-    fmla v9.4s,  v25.4s, v20.s[2]
-    fmla v10.4s, v26.4s, v20.s[2]
-    fmla v11.4s, v27.4s, v20.s[2]
+    fmla_4s_b24 v20.s[2], v8, v9, v10, v11
 
-    fmla v12.4s, v24.4s, v20.s[3]
-    fmla v13.4s, v25.4s, v20.s[3]
-    fmla v14.4s, v26.4s, v20.s[3]
-    fmla v15.4s, v27.4s, v20.s[3]
+    fmla_4s_b24 v20.s[3], v12, v13, v14, v15
 
     add x1, x1, #256
     add x2, x2, #256
-    fmla v16.4s, v24.4s, v21.s[0]
-    fmla v17.4s, v25.4s, v21.s[0]
-    fmla v18.4s, v26.4s, v21.s[0]
-    fmla v19.4s, v27.4s, v21.s[0]
+    fmla_4s_b24 v21.s[0], v16, v17, v18, v19
 
     subs x9, x9, #1
     b.eq Lf32_5x16_drain
 
     ldp q24, q25, [x2]
-    fmla v0.4s,  v28.4s, v22.s[0]
-    fmla v1.4s,  v29.4s, v22.s[0]
-    fmla v2.4s,  v30.4s, v22.s[0]
-    fmla v3.4s,  v31.4s, v22.s[0]
+    fmla_4s_b28 v22.s[0], v0, v1, v2, v3
 
     ldp q26, q27, [x2, #32]
-    fmla v4.4s,  v28.4s, v22.s[1]
-    fmla v5.4s,  v29.4s, v22.s[1]
-    fmla v6.4s,  v30.4s, v22.s[1]
-    fmla v7.4s,  v31.4s, v22.s[1]
+    fmla_4s_b28 v22.s[1], v4, v5, v6, v7
 
     ldr q20,      [x1]
     ldr s21,      [x1, #16]
-    fmla v8.4s,  v28.4s, v22.s[2]
-    fmla v9.4s,  v29.4s, v22.s[2]
-    fmla v10.4s, v30.4s, v22.s[2]
-    fmla v11.4s, v31.4s, v22.s[2]
+    fmla_4s_b28 v22.s[2], v8, v9, v10, v11
 
-    fmla v12.4s, v28.4s, v22.s[3]
-    fmla v13.4s, v29.4s, v22.s[3]
-    fmla v14.4s, v30.4s, v22.s[3]
-    fmla v15.4s, v31.4s, v22.s[3]
+    fmla_4s_b28 v22.s[3], v12, v13, v14, v15
 
-    fmla v16.4s, v28.4s, v23.s[0]
-    fmla v17.4s, v29.4s, v23.s[0]
-    fmla v18.4s, v30.4s, v23.s[0]
-    fmla v19.4s, v31.4s, v23.s[0]
+    fmla_4s_b28 v23.s[0], v16, v17, v18, v19
     b Lf32_5x16_loop
 
 Lf32_5x16_drain:
-    fmla v0.4s,  v28.4s, v22.s[0]
-    fmla v1.4s,  v29.4s, v22.s[0]
-    fmla v2.4s,  v30.4s, v22.s[0]
-    fmla v3.4s,  v31.4s, v22.s[0]
-    fmla v4.4s,  v28.4s, v22.s[1]
-    fmla v5.4s,  v29.4s, v22.s[1]
-    fmla v6.4s,  v30.4s, v22.s[1]
-    fmla v7.4s,  v31.4s, v22.s[1]
-    fmla v8.4s,  v28.4s, v22.s[2]
-    fmla v9.4s,  v29.4s, v22.s[2]
-    fmla v10.4s, v30.4s, v22.s[2]
-    fmla v11.4s, v31.4s, v22.s[2]
-    fmla v12.4s, v28.4s, v22.s[3]
-    fmla v13.4s, v29.4s, v22.s[3]
-    fmla v14.4s, v30.4s, v22.s[3]
-    fmla v15.4s, v31.4s, v22.s[3]
-    fmla v16.4s, v28.4s, v23.s[0]
-    fmla v17.4s, v29.4s, v23.s[0]
-    fmla v18.4s, v30.4s, v23.s[0]
-    fmla v19.4s, v31.4s, v23.s[0]
+    fmla_4s_b28 v22.s[0], v0, v1, v2, v3
+    fmla_4s_b28 v22.s[1], v4, v5, v6, v7
+    fmla_4s_b28 v22.s[2], v8, v9, v10, v11
+    fmla_4s_b28 v22.s[3], v12, v13, v14, v15
+    fmla_4s_b28 v23.s[0], v16, v17, v18, v19
     tbz x0, #0, Lf32_5x16_store
 
 Lf32_5x16_tail:
@@ -749,43 +470,14 @@ Lf32_5x16_tail:
     ldp q26, q27, [x2, #32]
     ldr q20,      [x1]
     ldr s21,      [x1, #16]
-    fmla v0.4s,  v24.4s, v20.s[0]
-    fmla v1.4s,  v25.4s, v20.s[0]
-    fmla v2.4s,  v26.4s, v20.s[0]
-    fmla v3.4s,  v27.4s, v20.s[0]
-    fmla v4.4s,  v24.4s, v20.s[1]
-    fmla v5.4s,  v25.4s, v20.s[1]
-    fmla v6.4s,  v26.4s, v20.s[1]
-    fmla v7.4s,  v27.4s, v20.s[1]
-    fmla v8.4s,  v24.4s, v20.s[2]
-    fmla v9.4s,  v25.4s, v20.s[2]
-    fmla v10.4s, v26.4s, v20.s[2]
-    fmla v11.4s, v27.4s, v20.s[2]
-    fmla v12.4s, v24.4s, v20.s[3]
-    fmla v13.4s, v25.4s, v20.s[3]
-    fmla v14.4s, v26.4s, v20.s[3]
-    fmla v15.4s, v27.4s, v20.s[3]
-    fmla v16.4s, v24.4s, v21.s[0]
-    fmla v17.4s, v25.4s, v21.s[0]
-    fmla v18.4s, v26.4s, v21.s[0]
-    fmla v19.4s, v27.4s, v21.s[0]
+    fmla_4s_b24 v20.s[0], v0, v1, v2, v3
+    fmla_4s_b24 v20.s[1], v4, v5, v6, v7
+    fmla_4s_b24 v20.s[2], v8, v9, v10, v11
+    fmla_4s_b24 v20.s[3], v12, v13, v14, v15
+    fmla_4s_b24 v21.s[0], v16, v17, v18, v19
 
 Lf32_5x16_store:
-    mov x10, x3
-    stp q0,  q1,  [x10]
-    stp q2,  q3,  [x10, #32]
-    add x10, x10, x4
-    stp q4,  q5,  [x10]
-    stp q6,  q7,  [x10, #32]
-    add x10, x10, x4
-    stp q8,  q9,  [x10]
-    stp q10, q11, [x10, #32]
-    add x10, x10, x4
-    stp q12, q13, [x10]
-    stp q14, q15, [x10, #32]
-    add x10, x10, x4
-    stp q16, q17, [x10]
-    stp q18, q19, [x10, #32]
+    neon_tile_5x4q stp
     neon_restore_v8_v15
     ret
     .cfi_endproc
@@ -802,36 +494,12 @@ _ozaki_neon_f32_4x16:
     neon_save_v8_v15
     lsl x4, x4, #2
     cbz w5, Lf32_4x16_zero
-    mov x10, x3
-    ldp q0,  q1,  [x10]
-    ldp q2,  q3,  [x10, #32]
-    add x10, x10, x4
-    ldp q4,  q5,  [x10]
-    ldp q6,  q7,  [x10, #32]
-    add x10, x10, x4
-    ldp q8,  q9,  [x10]
-    ldp q10, q11, [x10, #32]
-    add x10, x10, x4
-    ldp q12, q13, [x10]
-    ldp q14, q15, [x10, #32]
+    neon_tile_4x4q ldp
     b Lf32_4x16_check_k
 Lf32_4x16_zero:
-    movi v0.4s,  #0
-    movi v1.4s,  #0
-    movi v2.4s,  #0
-    movi v3.4s,  #0
-    movi v4.4s,  #0
-    movi v5.4s,  #0
-    movi v6.4s,  #0
-    movi v7.4s,  #0
-    movi v8.4s,  #0
-    movi v9.4s,  #0
-    movi v10.4s, #0
-    movi v11.4s, #0
-    movi v12.4s, #0
-    movi v13.4s, #0
-    movi v14.4s, #0
-    movi v15.4s, #0
+.irp reg, v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13,v14,v15
+    movi \reg\().4s, #0
+.endr
 Lf32_4x16_check_k:
     cbz x0, Lf32_4x16_store
     lsr x9, x0, #1
@@ -844,110 +512,51 @@ Lf32_4x16_check_k:
 .p2align 4
 Lf32_4x16_loop:
     ldp q28, q29, [x2, #128]
-    fmla v0.4s,  v24.4s, v20.s[0]
-    fmla v1.4s,  v25.4s, v20.s[0]
-    fmla v2.4s,  v26.4s, v20.s[0]
-    fmla v3.4s,  v27.4s, v20.s[0]
+    fmla_4s_b24 v20.s[0], v0, v1, v2, v3
 
     ldp q30, q31, [x2, #160]
-    fmla v4.4s,  v24.4s, v20.s[1]
-    fmla v5.4s,  v25.4s, v20.s[1]
-    fmla v6.4s,  v26.4s, v20.s[1]
-    fmla v7.4s,  v27.4s, v20.s[1]
+    fmla_4s_b24 v20.s[1], v4, v5, v6, v7
 
     ldr q22,      [x1, #128]
-    fmla v8.4s,  v24.4s, v20.s[2]
-    fmla v9.4s,  v25.4s, v20.s[2]
-    fmla v10.4s, v26.4s, v20.s[2]
-    fmla v11.4s, v27.4s, v20.s[2]
+    fmla_4s_b24 v20.s[2], v8, v9, v10, v11
 
     add x1, x1, #256
     add x2, x2, #256
-    fmla v12.4s, v24.4s, v20.s[3]
-    fmla v13.4s, v25.4s, v20.s[3]
-    fmla v14.4s, v26.4s, v20.s[3]
-    fmla v15.4s, v27.4s, v20.s[3]
+    fmla_4s_b24 v20.s[3], v12, v13, v14, v15
 
     subs x9, x9, #1
     b.eq Lf32_4x16_drain
 
     ldp q24, q25, [x2]
-    fmla v0.4s,  v28.4s, v22.s[0]
-    fmla v1.4s,  v29.4s, v22.s[0]
-    fmla v2.4s,  v30.4s, v22.s[0]
-    fmla v3.4s,  v31.4s, v22.s[0]
+    fmla_4s_b28 v22.s[0], v0, v1, v2, v3
 
     ldp q26, q27, [x2, #32]
-    fmla v4.4s,  v28.4s, v22.s[1]
-    fmla v5.4s,  v29.4s, v22.s[1]
-    fmla v6.4s,  v30.4s, v22.s[1]
-    fmla v7.4s,  v31.4s, v22.s[1]
+    fmla_4s_b28 v22.s[1], v4, v5, v6, v7
 
     ldr q20,      [x1]
-    fmla v8.4s,  v28.4s, v22.s[2]
-    fmla v9.4s,  v29.4s, v22.s[2]
-    fmla v10.4s, v30.4s, v22.s[2]
-    fmla v11.4s, v31.4s, v22.s[2]
+    fmla_4s_b28 v22.s[2], v8, v9, v10, v11
 
-    fmla v12.4s, v28.4s, v22.s[3]
-    fmla v13.4s, v29.4s, v22.s[3]
-    fmla v14.4s, v30.4s, v22.s[3]
-    fmla v15.4s, v31.4s, v22.s[3]
+    fmla_4s_b28 v22.s[3], v12, v13, v14, v15
     b Lf32_4x16_loop
 
 Lf32_4x16_drain:
-    fmla v0.4s,  v28.4s, v22.s[0]
-    fmla v1.4s,  v29.4s, v22.s[0]
-    fmla v2.4s,  v30.4s, v22.s[0]
-    fmla v3.4s,  v31.4s, v22.s[0]
-    fmla v4.4s,  v28.4s, v22.s[1]
-    fmla v5.4s,  v29.4s, v22.s[1]
-    fmla v6.4s,  v30.4s, v22.s[1]
-    fmla v7.4s,  v31.4s, v22.s[1]
-    fmla v8.4s,  v28.4s, v22.s[2]
-    fmla v9.4s,  v29.4s, v22.s[2]
-    fmla v10.4s, v30.4s, v22.s[2]
-    fmla v11.4s, v31.4s, v22.s[2]
-    fmla v12.4s, v28.4s, v22.s[3]
-    fmla v13.4s, v29.4s, v22.s[3]
-    fmla v14.4s, v30.4s, v22.s[3]
-    fmla v15.4s, v31.4s, v22.s[3]
+    fmla_4s_b28 v22.s[0], v0, v1, v2, v3
+    fmla_4s_b28 v22.s[1], v4, v5, v6, v7
+    fmla_4s_b28 v22.s[2], v8, v9, v10, v11
+    fmla_4s_b28 v22.s[3], v12, v13, v14, v15
     tbz x0, #0, Lf32_4x16_store
 
 Lf32_4x16_tail:
     ldp q24, q25, [x2]
     ldp q26, q27, [x2, #32]
     ldr q20,      [x1]
-    fmla v0.4s,  v24.4s, v20.s[0]
-    fmla v1.4s,  v25.4s, v20.s[0]
-    fmla v2.4s,  v26.4s, v20.s[0]
-    fmla v3.4s,  v27.4s, v20.s[0]
-    fmla v4.4s,  v24.4s, v20.s[1]
-    fmla v5.4s,  v25.4s, v20.s[1]
-    fmla v6.4s,  v26.4s, v20.s[1]
-    fmla v7.4s,  v27.4s, v20.s[1]
-    fmla v8.4s,  v24.4s, v20.s[2]
-    fmla v9.4s,  v25.4s, v20.s[2]
-    fmla v10.4s, v26.4s, v20.s[2]
-    fmla v11.4s, v27.4s, v20.s[2]
-    fmla v12.4s, v24.4s, v20.s[3]
-    fmla v13.4s, v25.4s, v20.s[3]
-    fmla v14.4s, v26.4s, v20.s[3]
-    fmla v15.4s, v27.4s, v20.s[3]
+    fmla_4s_b24 v20.s[0], v0, v1, v2, v3
+    fmla_4s_b24 v20.s[1], v4, v5, v6, v7
+    fmla_4s_b24 v20.s[2], v8, v9, v10, v11
+    fmla_4s_b24 v20.s[3], v12, v13, v14, v15
 
 Lf32_4x16_store:
-    mov x10, x3
-    stp q0,  q1,  [x10]
-    stp q2,  q3,  [x10, #32]
-    add x10, x10, x4
-    stp q4,  q5,  [x10]
-    stp q6,  q7,  [x10, #32]
-    add x10, x10, x4
-    stp q8,  q9,  [x10]
-    stp q10, q11, [x10, #32]
-    add x10, x10, x4
-    stp q12, q13, [x10]
-    stp q14, q15, [x10, #32]
+    neon_tile_4x4q stp
     neon_restore_v8_v15
     ret
     .cfi_endproc
@@ -982,22 +591,9 @@ _ozaki_neon_f32_8x8:
     ldp q14, q15, [x10]
     b Lf32_8x8_check_k
 Lf32_8x8_zero:
-    movi v0.4s,  #0
-    movi v1.4s,  #0
-    movi v2.4s,  #0
-    movi v3.4s,  #0
-    movi v4.4s,  #0
-    movi v5.4s,  #0
-    movi v6.4s,  #0
-    movi v7.4s,  #0
-    movi v8.4s,  #0
-    movi v9.4s,  #0
-    movi v10.4s, #0
-    movi v11.4s, #0
-    movi v12.4s, #0
-    movi v13.4s, #0
-    movi v14.4s, #0
-    movi v15.4s, #0
+.irp reg, v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13,v14,v15
+    movi \reg\().4s, #0
+.endr
 Lf32_8x8_check_k:
     cbz x0, Lf32_8x8_store
     lsr x9, x0, #1
@@ -1118,73 +714,6 @@ Lf32_8x8_store:
     ret
     .cfi_endproc
 
-#ifdef OZAKI_SME_ABI_TEST
-.macro neon_probe_abi symbol, target
-.p2align 4
-.globl \symbol
-.private_extern \symbol
-\symbol:
-    .cfi_startproc
-    stp x29, x30, [sp, #-80]!
-    .cfi_def_cfa_offset 80
-    .cfi_offset x29, -80
-    .cfi_offset x30, -72
-    stp d15, d14, [sp, #16]
-    .cfi_offset b15, -64
-    .cfi_offset b14, -56
-    stp d13, d12, [sp, #32]
-    .cfi_offset b13, -48
-    .cfi_offset b12, -40
-    stp d11, d10, [sp, #48]
-    .cfi_offset b11, -32
-    .cfi_offset b10, -24
-    stp d9, d8, [sp, #64]
-    .cfi_offset b9, -16
-    .cfi_offset b8, -8
-    mov x9, #0x5678
-.irp reg, d8,d9,d10,d11,d12,d13,d14,d15
-    fmov \reg, x9
-    add x9, x9, #1
-.endr
-    bl \target
-    mov w0, #1
-    mov x9, #0x5678
-.irp reg, d8,d9,d10,d11,d12,d13,d14,d15
-    fmov x10, \reg
-    cmp x10, x9
-    b.ne Lneon_probe_done\@
-    add x9, x9, #1
-.endr
-    mov w0, #0
-Lneon_probe_done\@:
-    ldp d9, d8, [sp, #64]
-    .cfi_restore b9
-    .cfi_restore b8
-    ldp d11, d10, [sp, #48]
-    .cfi_restore b11
-    .cfi_restore b10
-    ldp d13, d12, [sp, #32]
-    .cfi_restore b13
-    .cfi_restore b12
-    ldp d15, d14, [sp, #16]
-    .cfi_restore b15
-    .cfi_restore b14
-    ldp x29, x30, [sp], #80
-    .cfi_def_cfa_offset 0
-    .cfi_restore x29
-    .cfi_restore x30
-    ret
-    .cfi_endproc
-.endm
-
-neon_probe_abi _ozaki_neon_f64_test_5x8_abi, _ozaki_neon_f64_5x8
-neon_probe_abi _ozaki_neon_f64_test_6x8_abi, _ozaki_neon_f64_6x8
-neon_probe_abi _ozaki_neon_f64_test_4x8_abi, _ozaki_neon_f64_4x8
-neon_probe_abi _ozaki_neon_f32_test_5x16_abi, _ozaki_neon_f32_5x16
-neon_probe_abi _ozaki_neon_f32_test_4x16_abi, _ozaki_neon_f32_4x16
-neon_probe_abi _ozaki_neon_f32_test_8x8_abi, _ozaki_neon_f32_8x8
-#endif
-
 /* ============================================================================
  * Darwin AArch64 private-ZA FP64 SME GEMM microkernels (8-tile 32x16 + 4-tile 16x16)
  * ============================================================================ */
@@ -1197,59 +726,7 @@ _ozaki_sme_f64_svl:
     rdsvl x0, #1
     ret
 
-/* Entering or leaving streaming mode clears the SIMD registers. Preserve the
- * low 64 bits of D8-D15 and use Darwin's frame record for the lazy-save call. */
-.macro sme_save_frame
-    stp d15, d14, [sp, #-80]!
-    .cfi_def_cfa_offset 80
-    .cfi_offset b15, -80
-    .cfi_offset b14, -72
-    stp d13, d12, [sp, #16]
-    .cfi_offset b13, -64
-    .cfi_offset b12, -56
-    stp d11, d10, [sp, #32]
-    .cfi_offset b11, -48
-    .cfi_offset b10, -40
-    stp d9, d8, [sp, #48]
-    .cfi_offset b9, -32
-    .cfi_offset b8, -24
-    stp x29, x30, [sp, #64]
-    .cfi_offset w29, -16
-    .cfi_offset w30, -8
-    add x29, sp, #64
-    .cfi_def_cfa w29, 16
-.endm
-
-.macro sme_restore_frame
-    ldp d9, d8, [sp, #48]
-    .cfi_restore b9
-    .cfi_restore b8
-    ldp d11, d10, [sp, #32]
-    .cfi_restore b11
-    .cfi_restore b10
-    ldp d13, d12, [sp, #16]
-    .cfi_restore b13
-    .cfi_restore b12
-    ldp d15, d14, [sp]
-    .cfi_restore b15
-    .cfi_restore b14
-    ldp x29, x30, [sp, #64]
-    .cfi_def_cfa wsp, 80
-    .cfi_restore w29
-    .cfi_restore w30
-    add sp, sp, #80
-    .cfi_def_cfa_offset 0
-    ret
-.endm
-
-.macro sme_commit_lazy_save
-    mrs x16, TPIDR2_EL0
-    cbz x16, Lza_ready\@
-    /* The AAPCS64 support routine preserves the kernel arguments in X0-X7. */
-    bl ___arm_tpidr2_save
-    msr TPIDR2_EL0, xzr
-Lza_ready\@:
-.endm
+#include "ozaki_sme_frame.h"
 
 /* Transfer 16x16 (za0..za3) horizontal slices to/from row-major scratch at X11,
  * row stride X6 bytes, X17 = 8 (offset 8 doubles = 64 bytes). */
@@ -1427,20 +904,6 @@ Lacc8_tail\@:
     fmopa za7.d, p0/m, p0/m, z3.d, z5.d
 Lacc8_done\@:
 .endm
-
-#ifdef OZAKI_SME_ABI_TEST
-.macro single_tile_wrapper symbol, target
-    .p2align 2
-    .globl \symbol
-    .private_extern \symbol
-\symbol:
-    mov x6, x4
-    mov w7, w5
-    mov x4, #1
-    mov x5, #1
-    b \target
-.endm
-#endif
 
 /* void ozaki_sme_f64_macro(size_t kc, const double *pack_a,
  *     const double *pack_b, double *accumulator, size_t a_groups,
@@ -2241,214 +1704,6 @@ Lprobe_spin_loop:
     smstop
     sme_restore_frame
     .cfi_endproc
-
-#ifdef OZAKI_SME_ABI_TEST
-.set probe_save_area, 48
-.set probe_canary, probe_save_area + 16 * 64
-.set probe_frame_size, probe_canary + 16
-
-single_tile_wrapper _ozaki_sme_f64_test_abi, _ozaki_sme_f64_test_macro_abi
-
-.macro sme_probe_abi symbol, target, direct
-.p2align 4
-.globl \symbol
-.private_extern \symbol
-\symbol:
-    .cfi_startproc
-    sme_save_frame
-    sme_commit_lazy_save
-    sub sp, sp, #probe_frame_size
-.if \direct
-    stp d0, d1, [sp, #32]
-.endif
-    add x9, sp, #probe_save_area
-    mov x10, #16
-    stp x9, x10, [sp]
-    stp xzr, xzr, [x9]
-    stp xzr, xzr, [x9, #16]
-    stp xzr, xzr, [x9, #32]
-    stp xzr, xzr, [x9, #48]
-    mov x9, #0x4321
-    str x9, [sp, #probe_canary]
-    /* No-op calls return with ZA dormant and the save untouched. */
-    mov x9, #1
-    cbz x4, Lprobe_expected_state\@
-    cbz x5, Lprobe_expected_state\@
-.if \direct
-    cbnz x0, Lprobe_dir_active\@
-    cmp w7, #1
-    b.eq Lprobe_expected_state\@
-Lprobe_dir_active\@:
-    mov x9, #0
-.else
-    cmp w7, #0
-    ccmp x0, #0, #0, ne
-    cset x9, eq
-.endif
-Lprobe_expected_state\@:
-    str x9, [sp, #16]
-
-    smstart
-    zero {za}
-    ptrue p0.b
-    mov z0.b, #0x5a
-    mov w12, #0
-    mova za0h.b[w12, 0], p0/m, z0.b
-    smstop sm
-    mov x9, sp
-    msr TPIDR2_EL0, x9
-
-    mov x9, #0x1234
-.irp reg, d8,d9,d10,d11,d12,d13,d14,d15
-    fmov \reg, x9
-    add x9, x9, #1
-.endr
-.if \direct
-    ldp d0, d1, [sp, #32]
-.endif
-    bl \target
-
-    ldr x9, [sp, #16]
-    mrs x10, SVCR
-    mov w0, #1
-    cmp x10, x9, lsl #1
-    b.ne Lprobe_done\@
-    mrs x10, TPIDR2_EL0
-    mov x11, sp
-    cmp x9, #0
-    csel x11, x11, xzr, ne
-    mov w0, #2
-    cmp x10, x11
-    b.ne Lprobe_done\@
-
-    mov w0, #3
-    mov x9, #0x1234
-.irp reg, d8,d9,d10,d11,d12,d13,d14,d15
-    fmov x10, \reg
-    cmp x10, x9
-    b.ne Lprobe_done\@
-    add x9, x9, #1
-.endr
-
-    ldr x9, [sp, #16]
-    mov w10, #0x5a
-    cmp x9, #0
-    csel w10, wzr, w10, ne
-    add x9, sp, #probe_save_area
-    mov x11, #64
-    mov w0, #4
-Lprobe_check_slice\@:
-    ldrb w12, [x9], #1
-    cmp w12, w10
-    b.ne Lprobe_done\@
-    subs x11, x11, #1
-    b.ne Lprobe_check_slice\@
-    ldr x10, [sp, #probe_canary]
-    mov x9, #0x4321
-    cmp x10, x9
-    b.ne Lprobe_done\@
-    mov w0, #0
-Lprobe_done\@:
-    msr TPIDR2_EL0, xzr
-    smstop
-    add sp, sp, #probe_frame_size
-    sme_restore_frame
-    .cfi_endproc
-.endm
-
-sme_probe_abi _ozaki_sme_f64_test_macro_abi, _ozaki_sme_f64_macro, 0
-sme_probe_abi _ozaki_sme_f64_test_colmajor_abi, _ozaki_sme_f64_colmajor, 1
-sme_probe_abi _ozaki_sme_f64_test_rowmajor_abi, _ozaki_sme_f64_rowmajor, 1
-sme_probe_abi _ozaki_sme_f32_test_macro_abi, _ozaki_sme_f32_macro, 0
-sme_probe_abi _ozaki_sme_f32_test_colmajor_abi, _ozaki_sme_f32_colmajor, 1
-sme_probe_abi _ozaki_sme_f32_test_rowmajor_abi, _ozaki_sme_f32_rowmajor, 1
-
-/* int ozaki_sme_f64_test_probe_spin_abi(size_t iters); */
-.p2align 4
-.globl _ozaki_sme_f64_test_probe_spin_abi
-.private_extern _ozaki_sme_f64_test_probe_spin_abi
-_ozaki_sme_f64_test_probe_spin_abi:
-    .cfi_startproc
-    sme_save_frame
-    sme_commit_lazy_save
-    sub sp, sp, #probe_frame_size
-    add x9, sp, #probe_save_area
-    mov x10, #16
-    stp x9, x10, [sp]
-    stp xzr, xzr, [x9]
-    stp xzr, xzr, [x9, #16]
-    stp xzr, xzr, [x9, #32]
-    stp xzr, xzr, [x9, #48]
-    mov x9, #0x4321
-    str x9, [sp, #probe_canary]
-    cmp x0, #0
-    cset x9, eq
-    str x9, [sp, #16]
-
-    smstart
-    zero {za}
-    ptrue p0.b
-    mov z0.b, #0x5a
-    mov w12, #0
-    mova za0h.b[w12, 0], p0/m, z0.b
-    smstop sm
-    mov x9, sp
-    msr TPIDR2_EL0, x9
-
-    mov x9, #0x1234
-.irp reg, d8,d9,d10,d11,d12,d13,d14,d15
-    fmov \reg, x9
-    add x9, x9, #1
-.endr
-    bl _ozaki_sme_f64_probe_spin
-
-    ldr x9, [sp, #16]
-    mrs x10, SVCR
-    mov w0, #1
-    cmp x10, x9, lsl #1
-    b.ne Lspin_probe_done
-    mrs x10, TPIDR2_EL0
-    mov x11, sp
-    cmp x9, #0
-    csel x11, x11, xzr, ne
-    mov w0, #2
-    cmp x10, x11
-    b.ne Lspin_probe_done
-
-    mov w0, #3
-    mov x9, #0x1234
-.irp reg, d8,d9,d10,d11,d12,d13,d14,d15
-    fmov x10, \reg
-    cmp x10, x9
-    b.ne Lspin_probe_done
-    add x9, x9, #1
-.endr
-
-    ldr x9, [sp, #16]
-    mov w10, #0x5a
-    cmp x9, #0
-    csel w10, wzr, w10, ne
-    add x9, sp, #probe_save_area
-    mov x11, #64
-    mov w0, #4
-Lspin_probe_check_slice:
-    ldrb w12, [x9], #1
-    cmp w12, w10
-    b.ne Lspin_probe_done
-    subs x11, x11, #1
-    b.ne Lspin_probe_check_slice
-    ldr x10, [sp, #probe_canary]
-    mov x9, #0x4321
-    cmp x10, x9
-    b.ne Lspin_probe_done
-    mov w0, #0
-Lspin_probe_done:
-    msr TPIDR2_EL0, xzr
-    smstop
-    add sp, sp, #probe_frame_size
-    sme_restore_frame
-    .cfi_endproc
-#endif
 
 .subsections_via_symbols
 #endif /* Darwin arm64 */

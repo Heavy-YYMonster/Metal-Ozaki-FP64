@@ -9,6 +9,7 @@
 #endif
 
 #include "ozaki_cpu_blas.h"
+#include "ozaki_blas_layout.h"
 #include "ozaki_cpu_threads.h"
 
 #include <math.h>
@@ -18,7 +19,6 @@
 
 #ifdef __APPLE__
 #include <pthread.h>
-#include <stdatomic.h>
 #include <unistd.h>
 #define OZ_HAVE_GCD 1
 #else
@@ -29,12 +29,25 @@
 #define OZ_TILE 32
 #define OZ_GCD_LASWP_OPS 65536ULL
 
+_Thread_local ozaki_resource_profile_t ozaki_cpu_task_profile = OZAKI_RESOURCE_PROFILE_INHERIT;
+
 static inline int oz_min_int(int a, int b) { return (a < b) ? a : b; }
 static inline size_t oz_min_sz(size_t a, size_t b) { return (a < b) ? a : b; }
 
 #ifdef __APPLE__
 static pthread_mutex_t ozaki_cpu_pthread_submission = PTHREAD_MUTEX_INITIALIZER;
-static atomic_int ozaki_cpu_pthread_owner_pid;
+static pid_t owner_pid;
+
+/* Record the loader, even when the first team request is in a forked child. */
+__attribute__((constructor))
+static void remember_owner_process(void) {
+    owner_pid = getpid();
+}
+
+int ozaki_cpu_in_owner_process(void) {
+    return getpid() == owner_pid;
+}
+
 static _Thread_local int ozaki_cpu_inside_pthread_team;
 
 typedef struct {
@@ -42,6 +55,7 @@ typedef struct {
     pthread_cond_t ready;
     int status;
     int nthreads;
+    ozaki_resource_profile_t profile;
     ozaki_cpu_team_fn fn;
     void *ctx;
 } ozaki_cpu_pthread_launch_t;
@@ -52,9 +66,12 @@ typedef struct {
 } ozaki_cpu_pthread_slot_t;
 
 static void ozaki_cpu_call_team_worker(ozaki_cpu_pthread_launch_t *launch, int tid) {
+    const ozaki_resource_profile_t previous = ozaki_cpu_task_profile;
+    ozaki_cpu_task_profile = launch->profile;
     ozaki_cpu_inside_pthread_team = 1;
     launch->fn(tid, launch->nthreads, launch->ctx);
     ozaki_cpu_inside_pthread_team = 0;
+    ozaki_cpu_task_profile = previous;
 }
 
 static void *ozaki_cpu_pthread_worker(void *opaque) {
@@ -71,13 +88,8 @@ static void *ozaki_cpu_pthread_worker(void *opaque) {
 int ozaki_cpu_run_pthread_team(int nthreads, ozaki_cpu_team_fn fn, void *ctx) {
     enum { max_threads = 64 };
     if (!fn || nthreads < 2 || nthreads > max_threads ||
-        nthreads > ozaki_cpu_thread_budget() || ozaki_cpu_inside_pthread_team) return -1;
-
-    const int pid = (int)getpid();
-    int owner_pid = 0;
-    atomic_compare_exchange_strong_explicit(
-        &ozaki_cpu_pthread_owner_pid, &owner_pid, pid, memory_order_relaxed, memory_order_relaxed);
-    if (owner_pid != 0 && owner_pid != pid) return -1;
+        !ozaki_cpu_in_owner_process() || ozaki_cpu_inside_pthread_team ||
+        nthreads > ozaki_cpu_thread_budget()) return -1;
 
     pthread_attr_t attr;
     if (pthread_attr_init(&attr) != 0) return -1;
@@ -93,6 +105,7 @@ int ozaki_cpu_run_pthread_team(int nthreads, ozaki_cpu_team_fn fn, void *ctx) {
         .mutex = PTHREAD_MUTEX_INITIALIZER,
         .ready = PTHREAD_COND_INITIALIZER,
         .nthreads = nthreads,
+        .profile = ozaki_cpu_task_profile,
         .fn = fn,
         .ctx = ctx,
     };
@@ -135,23 +148,9 @@ int ozaki_cpu_neon_scale_c(
     }
     if (M == 0 || N == 0) return 0;
 
-    int outer = (order == OZAKI_CPU_ROW_MAJOR) ? M : N;
-    int inner = (order == OZAKI_CPU_ROW_MAJOR) ? N : M;
-    if (!C || ldc < inner) return -1;
-    if (beta == 1.0) return 0;
-
-    size_t stride = (size_t)ldc;
-    if (beta == 0.0) {
-        /* NEVER read C0 when beta == 0.0 (safe on NaN-poisoned C0) */
-        for (int o = 0; o < outer; o++) {
-            memset(C + (size_t)o * stride, 0, (size_t)inner * sizeof(double));
-        }
-        return 0;
-    }
-    for (int o = 0; o < outer; o++) {
-        double *row = C + (size_t)o * stride;
-        for (int i = 0; i < inner; i++) row[i] *= beta;
-    }
+    oz_blas_matrix view = oz_blas_view(order, OZAKI_NO_TRANS, M, N, ldc);
+    if (!C || ldc < view.width) return -1;
+    oz_d_scale_c(view, beta, C, ldc);
     return 0;
 }
 
@@ -160,38 +159,14 @@ int ozaki_cpu_neon_dgemm(
     double alpha, const double *A, int lda, const double *B, int ldb,
     double beta, double *C, int ldc)
 {
-    if ((order != OZAKI_CPU_ROW_MAJOR && order != OZAKI_CPU_COL_MAJOR) ||
-        (trans_a != OZAKI_CPU_NO_TRANS && trans_a != OZAKI_CPU_TRANS) ||
-        (trans_b != OZAKI_CPU_NO_TRANS && trans_b != OZAKI_CPU_TRANS) ||
-        M < 0 || N < 0 || K < 0) {
-        return -1;
-    }
+    if (!oz_blas_shape(order, trans_a, trans_b, M, N, K, false)) return -1;
     if (M == 0 || N == 0) return 0;
-
-    int min_ldc = (order == OZAKI_CPU_ROW_MAJOR) ? N : M;
-    if (!C || ldc < min_ldc) return -1;
-    if (alpha == 0.0 || K == 0) return ozaki_cpu_neon_scale_c(order, M, N, beta, C, ldc);
-
-    size_t rs_a, cs_a, rs_b, cs_b, rs_c, cs_c;
-    int min_lda, min_ldb;
-    if (order == OZAKI_CPU_ROW_MAJOR) {
-        rs_c = (size_t)ldc; cs_c = 1;
-        rs_a = (trans_a == OZAKI_CPU_NO_TRANS) ? (size_t)lda : 1;
-        cs_a = (trans_a == OZAKI_CPU_NO_TRANS) ? 1 : (size_t)lda;
-        min_lda = (trans_a == OZAKI_CPU_NO_TRANS) ? K : M;
-        rs_b = (trans_b == OZAKI_CPU_NO_TRANS) ? (size_t)ldb : 1;
-        cs_b = (trans_b == OZAKI_CPU_NO_TRANS) ? 1 : (size_t)ldb;
-        min_ldb = (trans_b == OZAKI_CPU_NO_TRANS) ? N : K;
-    } else {
-        rs_c = 1; cs_c = (size_t)ldc;
-        rs_a = (trans_a == OZAKI_CPU_NO_TRANS) ? 1 : (size_t)lda;
-        cs_a = (trans_a == OZAKI_CPU_NO_TRANS) ? (size_t)lda : 1;
-        min_lda = (trans_a == OZAKI_CPU_NO_TRANS) ? M : K;
-        rs_b = (trans_b == OZAKI_CPU_NO_TRANS) ? 1 : (size_t)ldb;
-        cs_b = (trans_b == OZAKI_CPU_NO_TRANS) ? (size_t)ldb : 1;
-        min_ldb = (trans_b == OZAKI_CPU_NO_TRANS) ? K : N;
-    }
-    if (!A || !B || lda < min_lda || ldb < min_ldb) return -1;
+    const bool active = alpha != 0.0 && K > 0;
+    oz_blas_layout layout;
+    if (!C || (active && (!A || !B)) ||
+        !oz_blas_strides(order, trans_a, trans_b, M, N, K, lda, ldb, ldc, active, &layout))
+        return -1;
+    if (!active) return ozaki_cpu_neon_scale_c(order, M, N, beta, C, ldc);
 
     const size_t M_sz = (size_t)M;
     const size_t N_sz = (size_t)N;
@@ -203,27 +178,27 @@ int ozaki_cpu_neon_dgemm(
             for (int ii = 0; ii < mb; ii++) memset(acc[ii], 0, (size_t)nb * sizeof(double));
             for (int k = 0; k < K; k++) {
                 double b_vec[OZ_TILE];
-                const double *bk = B + (size_t)k * rs_b + j0 * cs_b;
-                for (int jj = 0; jj < nb; jj++) b_vec[jj] = bk[(size_t)jj * cs_b];
-                const double *ak = A + i0 * rs_a + (size_t)k * cs_a;
+                const double *bk = B + (size_t)k * layout.b.row + j0 * layout.b.col;
+                for (int jj = 0; jj < nb; jj++) b_vec[jj] = bk[(size_t)jj * layout.b.col];
+                const double *ak = A + i0 * layout.a.row + (size_t)k * layout.a.col;
                 for (int ii = 0; ii < mb; ii++) {
-                    double av = ak[(size_t)ii * rs_a];
+                    double av = ak[(size_t)ii * layout.a.row];
                     double *acc_row = acc[ii];
                     for (int jj = 0; jj < nb; jj++) acc_row[jj] += av * b_vec[jj];
                 }
             }
             for (int ii = 0; ii < mb; ii++) {
-                double *c_row = C + (i0 + (size_t)ii) * rs_c + j0 * cs_c;
+                double *c_row = C + (i0 + (size_t)ii) * layout.c.row + j0 * layout.c.col;
                 if (beta == 0.0) {
-                    for (int jj = 0; jj < nb; jj++) c_row[(size_t)jj * cs_c] = alpha * acc[ii][jj];
+                    for (int jj = 0; jj < nb; jj++) c_row[(size_t)jj * layout.c.col] = alpha * acc[ii][jj];
                 } else if (beta == 1.0) {
                     for (int jj = 0; jj < nb; jj++) {
-                        double *dst = &c_row[(size_t)jj * cs_c];
+                        double *dst = &c_row[(size_t)jj * layout.c.col];
                         *dst = *dst + alpha * acc[ii][jj];
                     }
                 } else {
                     for (int jj = 0; jj < nb; jj++) {
-                        double *dst = &c_row[(size_t)jj * cs_c];
+                        double *dst = &c_row[(size_t)jj * layout.c.col];
                         *dst = beta * (*dst) + alpha * acc[ii][jj];
                     }
                 }
@@ -270,7 +245,7 @@ int ozaki_cpu_neon_laswp(
     if ((uint64_t)n * (uint64_t)(k2 - k1) >= OZ_GCD_LASWP_OPS && n >= 64) {
         const size_t chunk = 64;
         size_t nchunks = (n_sz + chunk - 1) / chunk;
-        ozaki_cpu_dispatch_apply(nchunks, ^(size_t ch) {
+        ozaki_cpu_dispatch_owned(nchunks, ^(size_t ch) {
             size_t c0 = ch * chunk;
             size_t c1 = oz_min_sz(n_sz, c0 + chunk);
             oz_laswp_cols(c0, c1, A, lda_sz, k1, k2, ipiv);
@@ -428,17 +403,7 @@ int ozaki_cpu_neon_syrk_lower(
 
     size_t ldc_sz = (size_t)ldc;
     if (alpha == 0.0 || k == 0) {
-        if (beta == 1.0) return 0;
-        if (beta == 0.0) {
-            for (int j = 0; j < n; j++) {
-                memset(C + (size_t)j * ldc_sz + (size_t)j, 0, (size_t)(n - j) * sizeof(double));
-            }
-            return 0;
-        }
-        for (int j = 0; j < n; j++) {
-            double *c_col = C + (size_t)j * ldc_sz;
-            for (int i = j; i < n; i++) c_col[i] *= beta;
-        }
+        oz_d_scale_lower(n, beta, C, ldc);
         return 0;
     }
     if (!A || lda < n) return -1;

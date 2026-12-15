@@ -14,7 +14,6 @@ typedef enum {
     OZAKI_FASTMM_ALGO_AUTO         = 0, /* Device & shape-aware optimal bit-exact selector */
     OZAKI_FASTMM_ALGO_WINOGRAD     = 1, /* 1-level Strassen-Winograd <2,2,2;7> (all slices incl. m_0=256) */
     OZAKI_FASTMM_ALGO_SMIRNOV      = 2, /* 1-level pure-dyadic Smirnov <3,3,6;40> (+ Winograd m_0=256) */
-    OZAKI_FASTMM_ALGO_WINO_SMIRNOV = 3, /* 2-level lossless Winograd <2,2,2;7> (x) Smirnov <3,3,6;40> (<6,6,12;280>) */
 } ozaki_fastmm_algo_t;
 
 typedef struct {
@@ -26,16 +25,16 @@ typedef struct {
     double   crt_ms;
     uint64_t peak_scratch_bytes;    /* Peak extra FastMM streaming scratch bytes */
     uint64_t total_workspace_bytes; /* Peak total Metal workspace (A_mod + B_mod + C_rem + scratch) */
-    int      tensor_rank;           /* 7 (Winograd), 40 (Smirnov), or 280 (Winograd (x) Smirnov) */
-    int      odd_slices_used;       /* Slices computed via exact finite-ring Smirnov / 2-level */
+    int      tensor_rank;           /* 7 (Winograd), 40 (Smirnov), 0 (standard) */
+    int      odd_slices_used;       /* Slices computed via exact finite-ring Smirnov */
     int      standard_slices_used;  /* Slices computed via standard O(N^3) */
     int      group_batch_slices;    /* Slices processed per streaming wave */
-    int      algo_used;             /* Resolved ozaki_fastmm_algo_t (1, 2, or 3) */
+    int      algo_used;             /* Resolved ozaki_fastmm_algo_t (0, 1 or 2) */
     int      winograd_slices_used;  /* Slices computed via 1-level Winograd-7 (incl. m_0=256) */
 } ozaki_smirnov_info_t;
 
 /* Low-memory streaming finite-ring FastMM Metal DGEMM (default AUTO selector,
- * overridable via OZAKI_FASTMM_ALGO=auto|winograd|smirnov|wino_smirnov).
+ * overridable via OZAKI_FASTMM_ALGO=auto|winograd|smirnov).
  *
  * Computes C <- alpha * A * B + beta * C (RowMajor, NoTrans, NoTrans) with
  * bit-for-bit parity (0 diffs / 0 ULP) vs ozaki_metal_dgemm_blas
@@ -43,12 +42,9 @@ typedef struct {
  *
  * Algorithms supported over Z/mZ:
  * - Winograd <2,2,2;7>: division-free {-1,0,+1}, works on ALL moduli incl. m_0=256,
- *   zero-copy A/B quadrants, fused GEMM-epilogue recombination (1-quadrant T_tmp).
- * - Smirnov <3,3,6;40>: pure-dyadic {-1,0,+1} with exact 3-step zero-mulhi /8 mod m
- *   on odd slices 1..s-1 + Winograd-7 on even slice 0 (m_0=256), double-buffered
- *   concurrent overlap.
- * - 2-Level Lossless Winograd <2,2,2;7> (x) Smirnov <3,3,6;40> (<6,6,12;280>):
- *   zero precision loss over finite rings (0.648x FLOPs on odd slices + Winograd m_0=256).
+ *   with wave encoding when the full residue planes exceed the active cap.
+ * - Smirnov <3,3,6;40>: dyadic reconstruction on odd moduli. The even residue
+ *   uses Winograd when the quadrants fit, otherwise standard modular GEMM.
  *
  * Safety contracts:
  * - s in 1..24 (0 => default 16).
@@ -103,7 +99,7 @@ int ozaki_metal_zgemm_2m_fastmm(
     ozaki_fastmm_algo_t algo,
     ozaki_smirnov_info_t *out_info);
 
-/* Human-readable algorithm tag ("auto", "winograd", "smirnov", "wino_smirnov"). */
+/* Human-readable algorithm tag ("auto", "winograd", "smirnov"). */
 const char *ozaki_fastmm_algo_name(ozaki_fastmm_algo_t algo);
 
 /* Query the exact active GEMM tile (tile_m, tile_n) used by the FastMM runtime
@@ -118,13 +114,12 @@ uint64_t ozaki_smirnov_estimate_extra_scratch_bytes(
 
 /* Context- and algorithm-aware exact extra scratch estimate.
  * Shares the runtime memory-cap plan selection policy (context resource profile,
- * OZAKI_FASTMM_MEM_CAP_MB, OZAKI_FASTMM_BLOCK_DIM, OZAKI_WINO_FUSED, and
- * Tier 0 -> Tier 1 -> Tier 2 -> Tier 1C escalation). Because this query takes no
- * operand pointers or leading dimensions, it assumes page-aligned zero-copy
+ * OZAKI_FASTMM_MEM_CAP_MB and OZAKI_FASTMM_BLOCK_DIM). This query takes no
+ * operand pointers or leading dimensions. It assumes page-aligned zero-copy
  * (NoCopy) operand views (zero staging buffers) and reserves hardware timestamp
  * counter headroom (32 KiB) whenever a working-set cap applies; non-page-aligned
  * inputs require staging buffers at runtime and may escalate further. Returns 0
- * when OZAKI_FASTMM_ALGO_AUTO delegates to Tier 1C standard GEMM or when an
+ * when OZAKI_FASTMM_ALGO_AUTO delegates to standard GEMM or when an
  * explicit algorithm cannot fit within the active cap. */
 uint64_t ozaki_fastmm_estimate_extra_scratch_bytes_ctx(
     const ozaki_metal_ctx_t *ctx, int M, int N, int K, int s, int is_zgemm_2m,

@@ -3,7 +3,7 @@
   "date_utc": "2026-12-10T23:31:05Z",
   "commit": "v1-release-snapshot",
   "commit_short": "v1-release-snapshot",
-  "snapshot_id_note": "Commit IDs in this archive refer to the private development history; the public release corresponding to the arXiv v1 manuscript is tagged paper-v1.",
+  "snapshot_id_note": "The code for the arXiv v1 paper is tagged paper-v1.",
   "environment": {
     "commit": "v1-release-snapshot",
     "cpu_brand": "Apple M5 Pro",

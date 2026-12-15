@@ -94,6 +94,38 @@ private:
     pthread_cond_t changed_ = PTHREAD_COND_INITIALIZER;
 };
 
+// Both fixed-width panel teams and dynamic backsolve teams use the same
+// arrival protocol. Each supplies its own wait and notification strategy.
+template<class Sense>
+struct OzakiTeamBarrier {
+    alignas(128) std::atomic<int> arrived{0};
+    alignas(128) Sense sense;
+    int count = 1;
+
+    void init(int width) {
+        arrived.store(0, std::memory_order_relaxed);
+        sense.reset();
+        count = width;
+    }
+
+    void wait(int &local_sense) { arrive(local_sense, count); }
+
+    void wait_n(int &local_sense, int active) {
+        if (active > 1) arrive(local_sense, active);
+    }
+
+private:
+    void arrive(int &local_sense, int active) {
+        local_sense ^= 1;
+        if (arrived.fetch_add(1, std::memory_order_acq_rel) == active - 1) {
+            arrived.store(0, std::memory_order_relaxed);
+            sense.release(local_sense);
+        } else {
+            sense.wait(local_sense);
+        }
+    }
+};
+
 #ifdef OZAKI_ENABLE_TEST_HOOKS
 template <typename Dispatch>
 static int ozaki_mtl_test_team_width(int requested, Dispatch dispatch) {

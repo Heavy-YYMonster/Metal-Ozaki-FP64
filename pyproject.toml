@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "metal-ozaki-fp64"
-version = "1.2.0"
+version = "2.0.0"
 description = "Ozaki-II FP64 linear algebra on Apple Silicon (C11 core + Metal 4 MPP + Python wrapper)"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [
     { name = "Huanyu Zhang", email = "zhang@dyn.phys.s.u-tokyo.ac.jp" },
@@ -23,7 +24,6 @@ keywords = [
     "lu-factorization",
 ]
 classifiers = [
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: MacOS :: MacOS X",
     "Programming Language :: C",
     "Programming Language :: Python :: 3",
@@ -67,4 +67,3 @@ metal_ozaki = ["_native/*", "_native/shaders/*", "_ozaki_mlx*.so"]
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]
 pythonpath = ["wrappers/python", "tools/bench"]
-markers = ["archive: acceptance runner, telemetry and historical report tests"]

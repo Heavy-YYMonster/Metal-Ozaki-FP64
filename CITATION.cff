@@ -1,7 +1,7 @@
 cff-version: 1.2.0
-message: "If you use Metal-Ozaki-FP64 in academic work, please cite it using the metadata below."
+message: "Please cite the software version you used and the accompanying preprint. Cite the original Ozaki-II paper when discussing the algorithm."
 type: software
-title: "Boosting FP64 Linear Algebra on Apple Silicon with GPU Neural Accelerators via the Ozaki-II Scheme"
+title: "Metal-Ozaki-FP64"
 authors:
   - given-names: Huanyu
     family-names: Zhang
@@ -10,8 +10,34 @@ authors:
 repository-code: "https://github.com/Heavy-YYMonster/Metal-Ozaki-FP64"
 url: "https://github.com/Heavy-YYMonster/Metal-Ozaki-FP64"
 license: Apache-2.0
-version: "1.2.0"
-date-released: "2026-12-10"
+version: "2.0.0"
+references:
+  - type: article
+    title: "Boosting FP64 Linear Algebra on Apple Silicon with GPU Neural Accelerators via the Ozaki-II Scheme"
+    authors:
+      - given-names: Huanyu
+        family-names: Zhang
+    journal: "arXiv"
+    year: 2026
+    month: 12
+    doi: "10.48550/arXiv.2612.18788"
+    url: "https://arxiv.org/abs/2612.18788"
+    identifiers:
+      - type: other
+        value: "arXiv:2612.18788"
+  - type: article
+    title: "Ozaki Scheme II: A GEMM-oriented emulation of floating-point matrix multiplication using an integer modular technique"
+    authors:
+      - given-names: Katsuhisa
+        family-names: Ozaki
+      - given-names: Yuki
+        family-names: Uchino
+      - given-names: Toshiyuki
+        family-names: Imamura
+    journal: "The International Journal of High Performance Computing Applications"
+    year: 2026
+    doi: "10.1177/10943420261467787"
+    url: "https://arxiv.org/abs/2504.08009"
 keywords:
   - apple-silicon
   - metal

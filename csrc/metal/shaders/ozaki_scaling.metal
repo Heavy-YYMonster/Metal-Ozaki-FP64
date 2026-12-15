@@ -2,9 +2,10 @@
 
 using namespace metal;
 
+#include "ozaki_fast_scale.metal.h"
+
 constant uint scale_threads = 256;
 constant uint scale_column_span = 16;
-constant int zero_exponent = -32768;
 
 struct scale_input {
     uint vectors;
@@ -121,77 +122,64 @@ inline int scale_max_binade(device const uint2 *values, constant scale_input &p,
     return peaks[tid % span];
 }
 
-inline void fast_scale_accum(uint2 bits, thread int &cur_peak, thread float &cur_sum) {
-    uint stored_exp = (bits.y >> 20) & 0x7FFu;
-    if (stored_exp != 0u) {
-        if (stored_exp == 0x7FFu) {
-            cur_peak = 1024;
-            cur_sum = 0.0f;
-            return;
-        }
-        if (cur_peak > 1023) return;
-        int exponent = (int)stored_exp - 1023;
-        uint mant23 = ((bits.y & 0xFFFFFu) << 3) | (bits.x >> 29);
-        if (exponent > cur_peak) {
-            if (cur_peak != zero_exponent) {
-                int shift = cur_peak - exponent;
-                cur_sum = (shift >= -50) ? ldexp(cur_sum, 2 * shift) : 0.0f;
-            }
-            cur_peak = exponent;
-            float value = as_type<float>(0x3F800000u | mant23);
-            cur_sum = fma(value, value, cur_sum);
-        } else {
-            int delta = exponent - cur_peak;
-            if (delta >= -40) {
-                float value = as_type<float>(((uint)(delta + 127) << 23) | mant23);
-                cur_sum = fma(value, value, cur_sum);
-            }
-        }
-        return;
-    }
-
-    /* Zero or subnormal binary64 */
-    uint hi = bits.y & 0xFFFFFu;
-    if ((hi | bits.x) == 0u) return;
-    if (cur_peak > 1023) return;
-    int exponent = (hi != 0u) ? (63 - (int)clz(hi) - 1074) : (31 - (int)clz(bits.x) - 1074);
-    int cut = (exponent + 1074) - 23;
-    uint64_t sig = ((uint64_t)hi << 32) | (uint64_t)bits.x;
-    uint top24 = (uint)(cut >= 0 ? (sig >> cut) : (sig << -cut));
-    uint mant23 = top24 & 0x7FFFFFu;
-    if (exponent > cur_peak) {
-        if (cur_peak != zero_exponent) {
-            int shift = cur_peak - exponent;
-            cur_sum = (shift >= -50) ? ldexp(cur_sum, 2 * shift) : 0.0f;
-        }
-        cur_peak = exponent;
-        float value = as_type<float>(0x3F800000u | mant23);
-        cur_sum = fma(value, value, cur_sum);
+template <bool Contiguous>
+inline uint2 fast_scale_load(device const uint2 *values, size_t v_off, size_t e_str, uint k) {
+    if constexpr (Contiguous) {
+        return values[k];
     } else {
-        int delta = exponent - cur_peak;
-        if (delta >= -40) {
-            float value = as_type<float>(((uint)(delta + 127) << 23) | mant23);
-            cur_sum = fma(value, value, cur_sum);
-        }
+        return values[v_off + (size_t)k * e_str];
     }
 }
 
-/* Branchless 4-instruction FP64 -> FP32 square-norm accumulator for the normal finite range
- * exp in [-54, +54] (stored_exp in [969, 1077]). For <= 65536 elements per thread:
- *   min nonzero fv^2 = 2^-108 > 2^-126 (strictly normal FP32, zero subnormal underflow)
- *   max sum <= 65536 * 2^110 = 2^126 < FLT_MAX (zero overflow).
- * Exact +/-0.0 stays in the fast path; any subnormal, extreme exponent, Inf, or NaN sets
- * extreme = 1u so the thread replays its slice with exact fast_scale_accum. */
-inline void fast_accum_branchless(uint2 bits, thread uint &max_u, thread float &sum_sq, thread uint &extreme) {
-    uint u = bits.y & 0x7FFFFFFFu;
-    uint se = u >> 20;
-    bool is_zero = ((u | bits.x) == 0u);
-    bool in_range = ((se - 969u) <= 108u);
-    extreme |= (!is_zero && !in_range) ? 1u : 0u;
-    uint f_bits = in_range ? (((u - (896u << 20)) << 3) | (bits.x >> 29)) : 0u;
-    float fv = as_type<float>(f_bits);
-    sum_sq = fma(fv, fv, sum_sq);
-    max_u = max(max_u, in_range ? u : 0u);
+template <uint Step, bool Contiguous>
+inline void fast_scale_scan_u2(
+    device const uint2 *values, size_t v_off, size_t e_str,
+    uint k_start, uint k_end, uint length, thread int &cur_peak, thread float &cur_sum)
+{
+    if (length <= 65536u) {
+        uint max_u = 0u;
+        float sum0 = 0.0f, sum1 = 0.0f;
+        uint extreme = 0u;
+        const uint k_unroll_end = (k_end > 3u * Step) ? (k_end - 3u * Step) : 0u;
+        uint k = k_start;
+        for (; k < k_unroll_end; k += 4u * Step) {
+            uint2 b0 = fast_scale_load<Contiguous>(values, v_off, e_str, k);
+            uint2 b1 = fast_scale_load<Contiguous>(values, v_off, e_str, k + Step);
+            uint2 b2 = fast_scale_load<Contiguous>(values, v_off, e_str, k + 2u * Step);
+            uint2 b3 = fast_scale_load<Contiguous>(values, v_off, e_str, k + 3u * Step);
+            fast_accum_branchless(b0, max_u, sum0, extreme);
+            fast_accum_branchless(b1, max_u, sum1, extreme);
+            fast_accum_branchless(b2, max_u, sum0, extreme);
+            fast_accum_branchless(b3, max_u, sum1, extreme);
+        }
+        for (; k < k_end; k += Step) {
+            fast_accum_branchless(fast_scale_load<Contiguous>(values, v_off, e_str, k), max_u, sum0, extreme);
+        }
+        if (extreme != 0u) {
+            for (uint r = k_start; r < k_end; r += Step) {
+                fast_scale_accum(fast_scale_load<Contiguous>(values, v_off, e_str, r), cur_peak, cur_sum);
+            }
+        } else if (max_u != 0u) {
+            cur_peak = (int)(max_u >> 20) - 1023;
+            cur_sum = ldexp(sum0 + sum1, -2 * cur_peak);
+        }
+    } else {
+        const uint k_unroll_end = (k_end > 3u * Step) ? (k_end - 3u * Step) : 0u;
+        uint k = k_start;
+        for (; k < k_unroll_end; k += 4u * Step) {
+            uint2 b0 = fast_scale_load<Contiguous>(values, v_off, e_str, k);
+            uint2 b1 = fast_scale_load<Contiguous>(values, v_off, e_str, k + Step);
+            uint2 b2 = fast_scale_load<Contiguous>(values, v_off, e_str, k + 2u * Step);
+            uint2 b3 = fast_scale_load<Contiguous>(values, v_off, e_str, k + 3u * Step);
+            fast_scale_accum(b0, cur_peak, cur_sum);
+            fast_scale_accum(b1, cur_peak, cur_sum);
+            fast_scale_accum(b2, cur_peak, cur_sum);
+            fast_scale_accum(b3, cur_peak, cur_sum);
+        }
+        for (; k < k_end; k += Step) {
+            fast_scale_accum(fast_scale_load<Contiguous>(values, v_off, e_str, k), cur_peak, cur_sum);
+        }
+    }
 }
 
 kernel void ozaki_fast_scale_stats(
@@ -211,52 +199,8 @@ kernel void ozaki_fast_scale_stats(
         if (vector < p.vectors) {
             device const uint2 *row_ptr = values + (size_t)vector * p.vector_stride;
             if (p.element_stride == 1u) {
-                if (p.length <= 65536u) {
-                    uint max_u = 0u;
-                    float sum0 = 0.0f, sum1 = 0.0f;
-                    uint extreme = 0u;
-                    const uint k_unroll_end = (p.length > 3u * scale_threads)
-                        ? (p.length - 3u * scale_threads) : 0u;
-                    uint k = tid;
-                    for (; k < k_unroll_end; k += 4u * scale_threads) {
-                        uint2 b0 = row_ptr[k];
-                        uint2 b1 = row_ptr[k + scale_threads];
-                        uint2 b2 = row_ptr[k + 2u * scale_threads];
-                        uint2 b3 = row_ptr[k + 3u * scale_threads];
-                        fast_accum_branchless(b0, max_u, sum0, extreme);
-                        fast_accum_branchless(b1, max_u, sum1, extreme);
-                        fast_accum_branchless(b2, max_u, sum0, extreme);
-                        fast_accum_branchless(b3, max_u, sum1, extreme);
-                    }
-                    for (; k < p.length; k += scale_threads) {
-                        fast_accum_branchless(row_ptr[k], max_u, sum0, extreme);
-                    }
-                    if (extreme != 0u) {
-                        for (uint r = tid; r < p.length; r += scale_threads) {
-                            fast_scale_accum(row_ptr[r], cur_peak, cur_sum);
-                        }
-                    } else if (max_u != 0u) {
-                        cur_peak = (int)(max_u >> 20) - 1023;
-                        cur_sum = ldexp(sum0 + sum1, -2 * cur_peak);
-                    }
-                } else {
-                    const uint k_unroll_end = (p.length > 3u * scale_threads)
-                        ? (p.length - 3u * scale_threads) : 0u;
-                    uint k = tid;
-                    for (; k < k_unroll_end; k += 4u * scale_threads) {
-                        uint2 b0 = row_ptr[k];
-                        uint2 b1 = row_ptr[k + scale_threads];
-                        uint2 b2 = row_ptr[k + 2u * scale_threads];
-                        uint2 b3 = row_ptr[k + 3u * scale_threads];
-                        fast_scale_accum(b0, cur_peak, cur_sum);
-                        fast_scale_accum(b1, cur_peak, cur_sum);
-                        fast_scale_accum(b2, cur_peak, cur_sum);
-                        fast_scale_accum(b3, cur_peak, cur_sum);
-                    }
-                    for (; k < p.length; k += scale_threads) {
-                        fast_scale_accum(row_ptr[k], cur_peak, cur_sum);
-                    }
-                }
+                fast_scale_scan_u2<scale_threads, true>(
+                    row_ptr, 0, 1, tid, p.length, p.length, cur_peak, cur_sum);
             } else {
                 for (uint k = tid; k < p.length; k += scale_threads) {
                     fast_scale_accum(row_ptr[(size_t)k * p.element_stride], cur_peak, cur_sum);
@@ -266,31 +210,11 @@ kernel void ozaki_fast_scale_stats(
 
         threadgroup int sg_peaks[32];
         threadgroup float sg_sums[32];
-        int sg_peak = simd_max(cur_peak);
-        if (simd_lane == 0u) sg_peaks[simd_id] = sg_peak;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-
-        int global_peak = sg_peaks[0];
-        for (uint s = 1u; s < simd_groups; ++s) {
-            global_peak = max(global_peak, sg_peaks[s]);
-        }
-
-        float scaled_sum = 0.0f;
-        if (global_peak != zero_exponent && global_peak <= 1023 && cur_peak != zero_exponent) {
-            int shift = cur_peak - global_peak;
-            scaled_sum = (shift >= -50) ? ldexp(cur_sum, 2 * shift) : 0.0f;
-        }
-        float sg_sum = simd_sum(scaled_sum);
-        if (simd_lane == 0u) sg_sums[simd_id] = sg_sum;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-
-        if (tid == 0u && vector < p.vectors) {
-            float total_sum = 0.0f;
-            if (global_peak != zero_exponent && global_peak <= 1023) {
-                for (uint s = 0u; s < simd_groups; ++s) {
-                    total_sum += sg_sums[s];
-                }
-            }
+        const bool write_row = tid == 0u && vector < p.vectors;
+        float total_sum;
+        const int global_peak = fast_scale_reduce_row(
+            cur_peak, cur_sum, simd_id, simd_lane, simd_groups, write_row, sg_peaks, sg_sums, total_sum);
+        if (write_row) {
             out[vector] = {global_peak, total_sum};
         }
         return;
@@ -306,50 +230,8 @@ kernel void ozaki_fast_scale_stats(
     if (vector < p.vectors) {
         const size_t v_off = (size_t)vector * p.vector_stride;
         const size_t e_str = (size_t)p.element_stride;
-        if (p.length <= 65536u) {
-            uint max_u = 0u;
-            float sum0 = 0.0f, sum1 = 0.0f;
-            uint extreme = 0u;
-            const uint k_unroll_end = (p.length > 3u * k_lanes) ? (p.length - 3u * k_lanes) : 0u;
-            uint k = k_lane;
-            for (; k < k_unroll_end; k += 4u * k_lanes) {
-                uint2 b0 = values[v_off + (size_t)k * e_str];
-                uint2 b1 = values[v_off + (size_t)(k + k_lanes) * e_str];
-                uint2 b2 = values[v_off + (size_t)(k + 2u * k_lanes) * e_str];
-                uint2 b3 = values[v_off + (size_t)(k + 3u * k_lanes) * e_str];
-                fast_accum_branchless(b0, max_u, sum0, extreme);
-                fast_accum_branchless(b1, max_u, sum1, extreme);
-                fast_accum_branchless(b2, max_u, sum0, extreme);
-                fast_accum_branchless(b3, max_u, sum1, extreme);
-            }
-            for (; k < p.length; k += k_lanes) {
-                fast_accum_branchless(values[v_off + (size_t)k * e_str], max_u, sum0, extreme);
-            }
-            if (extreme != 0u) {
-                for (uint r = k_lane; r < p.length; r += k_lanes) {
-                    fast_scale_accum(values[v_off + (size_t)r * e_str], cur_peak, cur_sum);
-                }
-            } else if (max_u != 0u) {
-                cur_peak = (int)(max_u >> 20) - 1023;
-                cur_sum = ldexp(sum0 + sum1, -2 * cur_peak);
-            }
-        } else {
-            const uint k_unroll_end = (p.length > 3u * k_lanes) ? (p.length - 3u * k_lanes) : 0u;
-            uint k = k_lane;
-            for (; k < k_unroll_end; k += 4u * k_lanes) {
-                uint2 b0 = values[v_off + (size_t)k * e_str];
-                uint2 b1 = values[v_off + (size_t)(k + k_lanes) * e_str];
-                uint2 b2 = values[v_off + (size_t)(k + 2u * k_lanes) * e_str];
-                uint2 b3 = values[v_off + (size_t)(k + 3u * k_lanes) * e_str];
-                fast_scale_accum(b0, cur_peak, cur_sum);
-                fast_scale_accum(b1, cur_peak, cur_sum);
-                fast_scale_accum(b2, cur_peak, cur_sum);
-                fast_scale_accum(b3, cur_peak, cur_sum);
-            }
-            for (; k < p.length; k += k_lanes) {
-                fast_scale_accum(values[v_off + (size_t)k * e_str], cur_peak, cur_sum);
-            }
-        }
+        fast_scale_scan_u2<k_lanes, false>(
+            values, v_off, e_str, k_lane, p.length, p.length, cur_peak, cur_sum);
     }
 
     threadgroup int tg_peaks[k_lanes][scale_column_span + 1u];
@@ -470,71 +352,16 @@ kernel void ozaki_fast_scale_stats_row_u4(
     if (vector < p.vectors) {
         device const uint2 *row_ptr = values + (size_t)vector * (size_t)p.vector_stride;
         device const uint4 *row_u4 = reinterpret_cast<device const uint4 *>(row_ptr);
-        const uint pairs = p.length >> 1;
-        if (p.length <= 65536u) {
-            uint max_u = 0u;
-            float sum0 = 0.0f, sum1 = 0.0f;
-            uint extreme = 0u;
-            for (uint k = tid; k < pairs; k += scale_threads) {
-                uint4 v = row_u4[k];
-                fast_accum_branchless(v.xy, max_u, sum0, extreme);
-                fast_accum_branchless(v.zw, max_u, sum1, extreme);
-            }
-            if ((p.length & 1u) != 0u && tid == 0u) {
-                fast_accum_branchless(row_ptr[p.length - 1u], max_u, sum0, extreme);
-            }
-            if (extreme != 0u) {
-                for (uint k = tid; k < pairs; k += scale_threads) {
-                    uint4 v = row_u4[k];
-                    fast_scale_accum(v.xy, cur_peak, cur_sum);
-                    fast_scale_accum(v.zw, cur_peak, cur_sum);
-                }
-                if ((p.length & 1u) != 0u && tid == 0u) {
-                    fast_scale_accum(row_ptr[p.length - 1u], cur_peak, cur_sum);
-                }
-            } else if (max_u != 0u) {
-                cur_peak = (int)(max_u >> 20) - 1023;
-                cur_sum = ldexp(sum0 + sum1, -2 * cur_peak);
-            }
-        } else {
-            for (uint k = tid; k < pairs; k += scale_threads) {
-                uint4 v = row_u4[k];
-                fast_scale_accum(v.xy, cur_peak, cur_sum);
-                fast_scale_accum(v.zw, cur_peak, cur_sum);
-            }
-            if ((p.length & 1u) != 0u && tid == 0u) {
-                fast_scale_accum(row_ptr[p.length - 1u], cur_peak, cur_sum);
-            }
-        }
+        fast_scale_scan_u4<scale_threads>(row_ptr, row_u4, p.length, tid, cur_peak, cur_sum);
     }
 
     threadgroup int sg_peaks[32];
     threadgroup float sg_sums[32];
-    int sg_peak = simd_max(cur_peak);
-    if (simd_lane == 0u) sg_peaks[simd_id] = sg_peak;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-
-    int global_peak = sg_peaks[0];
-    for (uint s = 1u; s < simd_groups; ++s) {
-        global_peak = max(global_peak, sg_peaks[s]);
-    }
-
-    float scaled_sum = 0.0f;
-    if (global_peak != zero_exponent && global_peak <= 1023 && cur_peak != zero_exponent) {
-        int shift = cur_peak - global_peak;
-        scaled_sum = (shift >= -50) ? ldexp(cur_sum, 2 * shift) : 0.0f;
-    }
-    float sg_sum = simd_sum(scaled_sum);
-    if (simd_lane == 0u) sg_sums[simd_id] = sg_sum;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-
-    if (tid == 0u && vector < p.vectors) {
-        float total_sum = 0.0f;
-        if (global_peak != zero_exponent && global_peak <= 1023) {
-            for (uint s = 0u; s < simd_groups; ++s) {
-                total_sum += sg_sums[s];
-            }
-        }
+    const bool write_row = tid == 0u && vector < p.vectors;
+    float total_sum;
+    const int global_peak = fast_scale_reduce_row(
+        cur_peak, cur_sum, simd_id, simd_lane, simd_groups, write_row, sg_peaks, sg_sums, total_sum);
+    if (write_row) {
         out[vector] = {global_peak, total_sum};
     }
 }
@@ -559,48 +386,8 @@ kernel void ozaki_fast_scale_stats_col_chunked(
         const size_t v_off = (size_t)v * (size_t)p.vector_stride;
         const size_t e_str = (size_t)p.element_stride;
         const uint chunk_len = k1 - k0;
-        const uint k_unroll_end = (k1 > 24u) ? (k1 - 24u) : 0u;
-        uint k = k0 + tid.y;
-        if (chunk_len <= 65536u) {
-            uint max_u = 0u;
-            float sum0 = 0.0f, sum1 = 0.0f;
-            uint extreme = 0u;
-            for (; k < k_unroll_end; k += 32u) {
-                uint2 b0 = values[v_off + (size_t)k * e_str];
-                uint2 b1 = values[v_off + (size_t)(k + 8u) * e_str];
-                uint2 b2 = values[v_off + (size_t)(k + 16u) * e_str];
-                uint2 b3 = values[v_off + (size_t)(k + 24u) * e_str];
-                fast_accum_branchless(b0, max_u, sum0, extreme);
-                fast_accum_branchless(b1, max_u, sum1, extreme);
-                fast_accum_branchless(b2, max_u, sum0, extreme);
-                fast_accum_branchless(b3, max_u, sum1, extreme);
-            }
-            for (; k < k1; k += 8u) {
-                fast_accum_branchless(values[v_off + (size_t)k * e_str], max_u, sum0, extreme);
-            }
-            if (extreme != 0u) {
-                for (uint r = k0 + tid.y; r < k1; r += 8u) {
-                    fast_scale_accum(values[v_off + (size_t)r * e_str], cur_peak, cur_sum);
-                }
-            } else if (max_u != 0u) {
-                cur_peak = (int)(max_u >> 20) - 1023;
-                cur_sum = ldexp(sum0 + sum1, -2 * cur_peak);
-            }
-        } else {
-            for (; k < k_unroll_end; k += 32u) {
-                uint2 b0 = values[v_off + (size_t)k * e_str];
-                uint2 b1 = values[v_off + (size_t)(k + 8u) * e_str];
-                uint2 b2 = values[v_off + (size_t)(k + 16u) * e_str];
-                uint2 b3 = values[v_off + (size_t)(k + 24u) * e_str];
-                fast_scale_accum(b0, cur_peak, cur_sum);
-                fast_scale_accum(b1, cur_peak, cur_sum);
-                fast_scale_accum(b2, cur_peak, cur_sum);
-                fast_scale_accum(b3, cur_peak, cur_sum);
-            }
-            for (; k < k1; k += 8u) {
-                fast_scale_accum(values[v_off + (size_t)k * e_str], cur_peak, cur_sum);
-            }
-        }
+        fast_scale_scan_u2<8u, false>(
+            values, v_off, e_str, k0 + tid.y, k1, chunk_len, cur_peak, cur_sum);
     }
 
     threadgroup int tg_peaks[8][33];
@@ -655,16 +442,6 @@ kernel void ozaki_fast_scale_stats_col_reduce(
     out[v] = {global_peak, total_sum};
 }
 
-inline void split_half_log2_f32(float x, thread int &int_part, thread float &frac_part) {
-    int e = 0;
-    float m = frexp(x, e);
-    int is_odd = e & 1;
-    int q = (e - is_odd) / 2;
-    if (is_odd != 0) m *= 2.0f;
-    int_part = q;
-    frac_part = 0.5f * log2(m);
-}
-
 /* On-GPU shift finalizer (pure FP32 + exact integer exponent split; zero double).
  * status_flag bits: bit0 (1u) = non-finite, bit1 (2u) = floor-boundary ambiguous (replay host). */
 kernel void ozaki_fast_scale_finalize(
@@ -675,34 +452,11 @@ kernel void ozaki_fast_scale_finalize(
     uint v [[thread_position_in_grid]]) {
     if (v >= p.vectors) return;
     fast_scale_stats stat = stats[v];
-    if (stat.exponent > 1023) {
-        shifts[v] = 0;
-        atomic_fetch_or_explicit(status_flag, 1u, memory_order_relaxed);
-        return;
-    }
-    if (stat.exponent == zero_exponent && stat.norm_square == 0.0f) {
-        shifts[v] = 0;
-        return;
-    }
-    if (p.allow_gpu_accept == 0u || stat.exponent < -1074
-            || !(stat.norm_square >= 1.0f && stat.norm_square <= p.max_norm_square)) {
-        shifts[v] = 0;
-        atomic_fetch_or_explicit(status_flag, 2u, memory_order_relaxed);
-        return;
-    }
-    int q_hi = 0, q_lo = 0;
-    float f_hi = 0.0f, f_lo = 0.0f;
-    split_half_log2_f32(stat.norm_square * p.inv_one_minus_margin, q_hi, f_hi);
-    split_half_log2_f32(stat.norm_square * p.inv_one_plus_margin, q_lo, f_lo);
-    int fl_lo = (p.half_budget_int - stat.exponent - q_hi)
-              + (int)floor(p.half_budget_frac - f_hi - p.fp32_margin);
-    int fl_hi = (p.half_budget_int - stat.exponent - q_lo)
-              + (int)floor(p.half_budget_frac - f_lo + p.fp32_margin);
-    if (fl_lo == fl_hi) {
-        shifts[v] = fl_lo;
-    } else {
-        shifts[v] = 0;
-        atomic_fetch_or_explicit(status_flag, 2u, memory_order_relaxed);
+    int shift;
+    const uint status = fast_scale_shift(stat.exponent, stat.norm_square, p, shift);
+    shifts[v] = shift;
+    if (status != 0u) {
+        atomic_fetch_or_explicit(status_flag, status, memory_order_relaxed);
     }
 }
 
@@ -741,7 +495,7 @@ inline void accu_mantissa_bounds(uint32_t norm32, bool has_rem,
     m_hi = has_rem ? ldexp((float)(top24 + 1u), -23) : m_lo;
 }
 
-inline uint64_t accu_i32_key(int32_t raw, int row_shift) {
+inline uint64_t accu_col_key(int32_t raw, int row_shift) {
     if (raw <= 0) return 0ULL;
     uint32_t u = (uint32_t)raw;
     uint32_t lz = clz(u);
@@ -749,7 +503,7 @@ inline uint64_t accu_i32_key(int32_t raw, int row_shift) {
     return ((uint64_t)biased_e << 32) | (uint64_t)(u << lz);
 }
 
-inline uint64_t accu_u64_key(uint64_t u, int row_shift) {
+inline uint64_t accu_col_key(uint64_t u, int row_shift) {
     if (u == 0ULL) return 0ULL;
     uint32_t hi = (uint32_t)(u >> 32);
     int e;
@@ -941,15 +695,16 @@ kernel void ozaki_accu_row_shifts(
     }
 }
 
-/* 2D coalesced column reduction over row-major partial[M, N] (int32 fast path).
- * Dispatched with TG=(32, 8, 1), grid=(ceil(N/32), chunks, 1). */
-kernel void ozaki_accu_col_shifts_chunked_i32(
-    device const int32_t *partial [[buffer(0)]],
-    device const int32_t *row_shift [[buffer(1)]],
-    device uint64_t *partials [[buffer(2)]],
-    constant accu_col_chunk_input &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]]) {
+template <typename Input>
+inline void accu_col_shifts_chunked(
+    device const Input *values,
+    device const int32_t *row_shift,
+    device uint64_t *partials,
+    constant accu_col_chunk_input &p,
+    threadgroup uint64_t (&tg_keys)[8][33],
+    uint2 tgid,
+    uint2 tid)
+{
     const uint j = tgid.x * 32u + tid.x;
     const uint chunk = tgid.y;
     const uint i0 = chunk * p.chunk_m;
@@ -961,17 +716,16 @@ kernel void ozaki_accu_col_shifts_chunked_i32(
         const uint i_unroll_end = (i1 > 24u) ? (i1 - 24u) : 0u;
         uint i = i0 + tid.y;
         for (; i < i_unroll_end; i += 32u) {
-            best_key = max(best_key, accu_i32_key(partial[(size_t)i * stride + (size_t)j], row_shift[i]));
-            best_key = max(best_key, accu_i32_key(partial[(size_t)(i + 8u) * stride + (size_t)j], row_shift[i + 8u]));
-            best_key = max(best_key, accu_i32_key(partial[(size_t)(i + 16u) * stride + (size_t)j], row_shift[i + 16u]));
-            best_key = max(best_key, accu_i32_key(partial[(size_t)(i + 24u) * stride + (size_t)j], row_shift[i + 24u]));
+            best_key = max(best_key, accu_col_key(values[(size_t)i * stride + (size_t)j], row_shift[i]));
+            best_key = max(best_key, accu_col_key(values[(size_t)(i + 8u) * stride + (size_t)j], row_shift[i + 8u]));
+            best_key = max(best_key, accu_col_key(values[(size_t)(i + 16u) * stride + (size_t)j], row_shift[i + 16u]));
+            best_key = max(best_key, accu_col_key(values[(size_t)(i + 24u) * stride + (size_t)j], row_shift[i + 24u]));
         }
         for (; i < i1; i += 8u) {
-            best_key = max(best_key, accu_i32_key(partial[(size_t)i * stride + (size_t)j], row_shift[i]));
+            best_key = max(best_key, accu_col_key(values[(size_t)i * stride + (size_t)j], row_shift[i]));
         }
     }
 
-    threadgroup uint64_t tg_keys[8][33];
     tg_keys[tid.y][tid.x] = best_key;
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -984,6 +738,19 @@ kernel void ozaki_accu_col_shifts_chunked_i32(
     }
 }
 
+/* 2D coalesced column reduction over row-major partial[M, N] (int32 fast path).
+ * Dispatched with TG=(32, 8, 1), grid=(ceil(N/32), chunks, 1). */
+kernel void ozaki_accu_col_shifts_chunked_i32(
+    device const int32_t *partial [[buffer(0)]],
+    device const int32_t *row_shift [[buffer(1)]],
+    device uint64_t *partials [[buffer(2)]],
+    constant accu_col_chunk_input &p [[buffer(3)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint2 tid [[thread_position_in_threadgroup]]) {
+    threadgroup uint64_t tg_keys[8][33];
+    accu_col_shifts_chunked<int32_t>(partial, row_shift, partials, p, tg_keys, tgid, tid);
+}
+
 /* 2D coalesced column reduction over row-major bound[M, N] (multi-K-block uint64 path). */
 kernel void ozaki_accu_col_shifts_chunked_u64(
     device const uint64_t *bound [[buffer(0)]],
@@ -992,38 +759,8 @@ kernel void ozaki_accu_col_shifts_chunked_u64(
     constant accu_col_chunk_input &p [[buffer(3)]],
     uint2 tgid [[threadgroup_position_in_grid]],
     uint2 tid [[thread_position_in_threadgroup]]) {
-    const uint j = tgid.x * 32u + tid.x;
-    const uint chunk = tgid.y;
-    const uint i0 = chunk * p.chunk_m;
-    const uint i1 = min(p.M, i0 + p.chunk_m);
-    uint64_t best_key = 0ULL;
-
-    if (j < p.N && i0 < i1) {
-        const size_t stride = (size_t)p.N;
-        const uint i_unroll_end = (i1 > 24u) ? (i1 - 24u) : 0u;
-        uint i = i0 + tid.y;
-        for (; i < i_unroll_end; i += 32u) {
-            best_key = max(best_key, accu_u64_key(bound[(size_t)i * stride + (size_t)j], row_shift[i]));
-            best_key = max(best_key, accu_u64_key(bound[(size_t)(i + 8u) * stride + (size_t)j], row_shift[i + 8u]));
-            best_key = max(best_key, accu_u64_key(bound[(size_t)(i + 16u) * stride + (size_t)j], row_shift[i + 16u]));
-            best_key = max(best_key, accu_u64_key(bound[(size_t)(i + 24u) * stride + (size_t)j], row_shift[i + 24u]));
-        }
-        for (; i < i1; i += 8u) {
-            best_key = max(best_key, accu_u64_key(bound[(size_t)i * stride + (size_t)j], row_shift[i]));
-        }
-    }
-
     threadgroup uint64_t tg_keys[8][33];
-    tg_keys[tid.y][tid.x] = best_key;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-
-    if (tid.y == 0u && j < p.N && chunk < p.chunks) {
-        uint64_t col_best = tg_keys[0][tid.x];
-        for (uint r = 1u; r < 8u; ++r) {
-            col_best = max(col_best, tg_keys[r][tid.x]);
-        }
-        partials[(size_t)chunk * (size_t)p.N + (size_t)j] = col_best;
-    }
+    accu_col_shifts_chunked<uint64_t>(bound, row_shift, partials, p, tg_keys, tgid, tid);
 }
 
 kernel void ozaki_accu_col_reduce(

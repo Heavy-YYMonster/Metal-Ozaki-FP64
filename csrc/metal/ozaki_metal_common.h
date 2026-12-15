@@ -135,20 +135,20 @@ inline bool ozaki_mtl_alloc_shared(
     return true;
 }
 
-inline bool ozaki_mtl_read_file_str(const std::string &path, std::string &out) {
-    FILE *file = std::fopen(path.c_str(), "rb");
+// Takes ownership of file, including on read failure.
+inline bool ozaki_mtl_read_file_str(FILE *file, std::string &out, size_t limit = SIZE_MAX) {
     if (!file) return false;
+    const std::unique_ptr<FILE, decltype(&std::fclose)> owned(file, std::fclose);
     const long size = std::fseek(file, 0, SEEK_END) == 0 ? std::ftell(file) : -1;
-    if (size < 0 || std::fseek(file, 0, SEEK_SET) != 0) {
-        std::fclose(file);
-        return false;
-    }
+    if (size < 0 || static_cast<size_t>(size) > limit ||
+        std::fseek(file, 0, SEEK_SET) != 0) return false;
     out.resize(static_cast<size_t>(size));
-    const size_t nread = std::fread(out.data(), 1, out.size(), file);
-    std::fclose(file);
-    return nread == out.size();
+    return std::fread(out.data(), 1, out.size(), file) == out.size();
 }
 
+inline bool ozaki_mtl_read_file_str(const std::string &path, std::string &out) {
+    return ozaki_mtl_read_file_str(std::fopen(path.c_str(), "rb"), out);
+}
 
 inline std::string ozaki_mtl_canonicalize_dir_path(const char *dir) {
     if (!dir || dir[0] == '\0') return {};
@@ -199,8 +199,6 @@ inline void ozaki_mtl_fill_crt_params(const ozaki_moduli_table_t *tbl, int M, in
         const int limbs = std::clamp(tbl->Mi_yi_nlimbs[t], 0, m_nlimbs);
         out->Mi_yi_nlimbs[t] = limbs;
         std::copy_n(tbl->Mi_yi_limbs[t], limbs, out->Mi_yi_limbs[t]);
-        memcpy(out->fixed96_w[t], tbl->fixed96_w[t], 3 * sizeof(uint32_t));
-        memcpy(out->fixed128_w[t], tbl->fixed128_w[t], 4 * sizeof(uint32_t));
     }
     std::copy_n(tbl->M_limbs, m_nlimbs, out->M_limbs);
     std::copy_n(tbl->M_half_limbs, m_half_nlimbs, out->M_half_limbs);
@@ -249,7 +247,7 @@ class OzakiAsyncWorker {
 public:
     using Task = void *(*)(void *);
 
-    OzakiAsyncWorker() = default;
+    explicit OzakiAsyncWorker(ozaki_resource_profile_t profile) : profile_(profile) {}
     OzakiAsyncWorker(const OzakiAsyncWorker &) = delete;
     OzakiAsyncWorker &operator=(const OzakiAsyncWorker &) = delete;
 
@@ -269,7 +267,8 @@ public:
         // Reserve the slot through the submitter's join, even if work already finished.
         if (occupied_) return false;
         if (!thread_) {
-            OzakiPthreadAttributes attr(8u * 1024u * 1024u, QOS_CLASS_USER_INITIATED);
+            const auto qos = profile_ == OZAKI_RESOURCE_PROFILE_BACKGROUND ? QOS_CLASS_UTILITY : QOS_CLASS_USER_INITIATED;
+            OzakiPthreadAttributes attr(8u * 1024u * 1024u, qos);
             pthread_t thread = nullptr;
             if (!attr.get() || pthread_create(&thread, attr.get(), run, this) != 0) return false;
             thread_ = thread;
@@ -293,6 +292,7 @@ private:
 
     static void *run(void *opaque) {
         auto &self = *static_cast<OzakiAsyncWorker *>(opaque);
+        ozaki_cpu_task_profile = self.profile_;
         std::unique_lock<std::mutex> lock(self.mutex_);
         while (true) {
             self.changed_.wait(lock, [&] { return self.task_ || self.stopping_; });
@@ -310,6 +310,7 @@ private:
         }
     }
 
+    const ozaki_resource_profile_t profile_;
     std::mutex mutex_;
     std::condition_variable changed_;
     pthread_t thread_ = nullptr;

@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /* Shared internal layout and heap-size contract between CPU ACCU reduction
- * (`csrc/ozaki_ref.c`) and GPU ACCU exact host replay
+ * (`csrc/ozaki_scaling.c`) and GPU ACCU exact host replay
  * (`csrc/metal/ozaki_metal_scaling.mm`). Not part of the public ABI. */
 enum { OZAKI_ACCU_STACK_THRESHOLD = 512 };
 

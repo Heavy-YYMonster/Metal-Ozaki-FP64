@@ -23,7 +23,7 @@ typedef struct {
 
 typedef enum {
     OZAKI_ZGEMM_ALGO_AUTO = 0,
-    OZAKI_ZGEMM_ALGO_2M   = 1, /* Gaussian-CRT 2s INT8 GEMMs (arXiv:2512.08321) */
+    OZAKI_ZGEMM_ALGO_2M   = 1, /* Caday's Gaussian-CRT 2s INT8 GEMMs (arXiv:2609.05419) */
     OZAKI_ZGEMM_ALGO_4M   = 2  /* Split Re/Im 4s real Ozaki-II GEMMs */
 } ozaki_zgemm_algo_t;
 
@@ -40,9 +40,9 @@ typedef struct {
     int      s;                    /* 1..22 for 2M (1..24 for 4M); 0 => default 18 (2M) / 16 (4M) */
     int      scale_mode;           /* OZAKI_SCALE_FAST=0 (tile-bounded), OZAKI_SCALE_ACCU=1 (full-matrix O(MK+NK+MN) host scratch) */
     int      crt_mode;             /* default OZAKI_CRT_LIMB16=1; Metal 2M always uses exact OZAKI_CRT_LIMB16 (used by 4M & C11 ref) */
-    int      backend;              /* OZAKI_BACKEND_AUTO=0, METAL=1, CPU_NEON=2, ACCELERATE=3, OPENBLAS=4 */
+    int      backend;              /* ozaki_backend_t, including CPU_SME_NEON=6 on supported hosts */
     int      cpu_fallback_backend; /* 0 => AUTO (OpenBLAS -> Accelerate -> CPU_NEON) */
-    int      zgemm_algo;           /* OZAKI_ZGEMM_ALGO_AUTO=0, 2M=1, 4M=2 */
+    int      zgemm_algo;           /* Metal only: OZAKI_ZGEMM_ALGO_AUTO=0, 2M=1, 4M=2 */
     int      imbalance_delta_bits; /* default 12; 0 disables imbalance fallback */
     int      tile_swizzle_log2;    /* 0 => off, 1..4 => 2D col-panel swizzle */
     int      collect_timeline;     /* 2M timeline: 0=OFF, 1=STAGES, 2=FUSED */
@@ -86,31 +86,18 @@ int ozaki_z2m_moduli_init(int s, ozaki_z2m_moduli_table_t *out);
 /* Default ZGEMM options initializer */
 void ozaki_zgemm_options_init(ozaki_metal_zgemm_options_t *opts);
 
-/* Layer 1: MPFR arbitrary-precision complex ZGEMM (returns -1 if built without MPFR).
- * Computes C <- alpha * op(A) * op(B) + beta * C with single final RNE per component. */
-int ozaki_zgemm_mpfr(
-    int order, int trans_a, int trans_b,
-    int M, int N, int K,
-    ozaki_complex64_t alpha, const ozaki_complex64_t *A, int lda,
-    const ozaki_complex64_t *B, int ldb,
-    ozaki_complex64_t beta, ozaki_complex64_t *C, int ldc,
-    int prec_bits);
-
-/* Layer 2/3: C11 2M Gaussian-CRT mathematical reference (verifies ring isomorphism).
- * Computes C <- alpha * op(A) * op(B) + beta * C using 2s modular INT8 products. */
-int ozaki_zgemm_ref(
-    int order, int trans_a, int trans_b,
-    int M, int N, int K,
-    ozaki_complex64_t alpha, const ozaki_complex64_t *A, int lda,
-    const ozaki_complex64_t *B, int ldb,
-    ozaki_complex64_t beta, ozaki_complex64_t *C, int ldc,
-    int s,
-    ozaki_scale_mode_t scale_mode,
-    ozaki_crt_mode_t crt_mode,
-    int k_block_size);
-
 /* Pure C11 CPU ZGEMM reference fallback (interleaved ozaki_complex64_t, -ffp-contract=off) */
 int ozaki_cpu_neon_zgemm(
+    int order, int trans_a, int trans_b,
+    int M, int N, int K,
+    ozaki_complex64_t alpha, const ozaki_complex64_t *A, int lda,
+    const ozaki_complex64_t *B, int ldb,
+    ozaki_complex64_t beta, ozaki_complex64_t *C, int ldc);
+
+/* Guarded Gauss 3M or split 4M for native FP64. This low-level solver
+ * primitive can also run on NEON alone. Explicit CPU_SME_NEON through
+ * the Metal dispatch API requires FP64 SME, as for DGEMM. */
+int ozaki_sme_neon_zgemm(
     int order, int trans_a, int trans_b,
     int M, int N, int K,
     ozaki_complex64_t alpha, const ozaki_complex64_t *A, int lda,
@@ -138,7 +125,7 @@ int ozaki_cpu_openblas_zgemm(
  * Semantics & edge-case notes:
  * - 2M CRT mode: Metal 2M Gaussian-CRT always executes exact OZAKI_CRT_LIMB16
  *   with single-rounding alpha * Q in wide integer limbs (ignoring crt_mode,
- *   which applies to 4M real sub-GEMMs and C11 ozaki_zgemm_ref).
+ *   which applies to 4M real sub-GEMMs).
  * - 2M STAGES records separate operand, modular GEMM and CRT command buffers.
  *   FAST operand commands include scaling; ACCU and FAST ambiguity refinement
  *   record host scaling separately. Prepared-B calls reuse the cached B encode.

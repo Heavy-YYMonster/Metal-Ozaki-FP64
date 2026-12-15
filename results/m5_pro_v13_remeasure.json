@@ -17676,7 +17676,7 @@
     ],
     "note": "Confirms main v13-snapshot itself crosses Accelerate at N=2048 on macOS 27.3 (1024^3 Metal 4.855 ms vs Accelerate 3.330 ms at 645.0 GFLOPS); v13-audit-closeout (v13-audit-closeout-snapshot: 4.557-4.750 ms) introduces zero breakeven regression."
   },
-  "snapshot_id_note": "Commit IDs in this archive refer to the private development history; the public release corresponding to the arXiv v1 manuscript is tagged paper-v1.",
+  "snapshot_id_note": "The code for the arXiv v1 paper is tagged paper-v1.",
   "B18_cpu_fp64_ceiling_breakdown": {
     "source_repo": "https://github.com/Heavy-YYMonster/Apple-M5-SME-Research",
     "source_version": "v1.0.0",

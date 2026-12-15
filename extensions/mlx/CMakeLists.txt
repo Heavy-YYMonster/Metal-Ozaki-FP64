@@ -141,12 +141,10 @@ nanobind_add_module(
   ozaki_mlx_primitive.mm
 )
 
-target_include_directories(
-  _ozaki_mlx
-  PRIVATE
-    "${CMAKE_CURRENT_LIST_DIR}"
-    "${OZAKI_INCLUDE_DIR}"
-    "$<TARGET_PROPERTY:${_OZAKI_MLX_TARGET},INTERFACE_INCLUDE_DIRECTORIES>"
+target_include_directories(_ozaki_mlx PRIVATE "${CMAKE_CURRENT_LIST_DIR}" "${OZAKI_INCLUDE_DIR}")
+# Keep SDK headers separate from project code when consuming MLX without its link flags.
+target_include_directories(_ozaki_mlx SYSTEM PRIVATE
+  "$<TARGET_PROPERTY:${_OZAKI_MLX_TARGET},INTERFACE_INCLUDE_DIRECTORIES>"
 )
 
 target_compile_options(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 import importlib.util
 import json
 import os
@@ -36,31 +37,15 @@ def _env_truthy(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _resolve_opt_prefix(
-    env_var: str,
-    opt_in_env: str,
-    candidates: tuple[str, ...],
-    *,
-    allow_autodetect: bool = False,
-) -> Path | None:
-    """Resolve an optional Homebrew dependency prefix.
-
-    Wheel builds default to portable zero-Homebrew-dependency mode (`None`)
-    unless the caller explicitly sets a non-empty `env_var` (e.g. `MPFR_DIR` or
-    `LIBOMP_DIR`) or explicitly opts in via `opt_in_env`
-    (`OZAKI_WHEEL_WITH_MPFR=1` / `OZAKI_WHEEL_WITH_OMP=1`).
-    """
-    if env_var in os.environ:
-        raw = os.environ[env_var].strip()
-        if not raw:
-            return None
-        p = Path(raw)
-        return p if p.is_dir() else None
-    if allow_autodetect or _env_truthy(opt_in_env):
-        for cand in candidates:
-            p = Path(cand)
-            if p.is_dir():
-                return p
+def _openmp_prefix() -> Path | None:
+    """Use a portable wheel unless OpenMP is requested explicitly."""
+    if "LIBOMP_DIR" in os.environ:
+        prefix = os.environ["LIBOMP_DIR"].strip()
+        return Path(prefix) if prefix and Path(prefix).is_dir() else None
+    if _env_truthy("OZAKI_WHEEL_WITH_OMP"):
+        for directory in ("/opt/homebrew/opt/libomp", "/usr/local/opt/libomp"):
+            if Path(directory).is_dir():
+                return Path(directory)
     return None
 
 
@@ -78,13 +63,8 @@ def _is_up_to_date(target: Path, deps: list[Path]) -> bool:
 
 
 def _header_deps(repo_root: Path) -> list[Path]:
-    deps: list[Path] = []
-    for pattern in (
-        "csrc/include/*.h", "csrc/*.h", "csrc/metal/*.h", "csrc/interpose/*.h",
-        "csrc/sme/*.h",
-    ):
-        deps.extend(sorted(repo_root.glob(pattern)))
-    return deps
+    # Host code also includes ABI definitions from the shader directory.
+    return sorted((repo_root / "csrc").rglob("*.h"))
 
 
 def _parse_version_tuple(raw: str) -> tuple[int, int, int]:
@@ -400,10 +380,8 @@ def build_native_libraries(
 ) -> dict[str, Path]:
     """Compile all Metal-Ozaki-FP64 shared libraries and optionally stage `_native/`.
 
-    Defaults to portable zero-Homebrew-dependency builds (`MPFR_DIR=""`,
-    `LIBOMP_DIR=""`). Opt into optional Homebrew MPFR/GMP or libomp via
-    `OZAKI_WHEEL_WITH_MPFR=1` / `OZAKI_WHEEL_WITH_OMP=1` or explicit non-empty
-    `MPFR_DIR` / `LIBOMP_DIR` environment variables.
+    Defaults to a portable runtime. Set OZAKI_WHEEL_WITH_OMP=1 or LIBOMP_DIR
+    for optional OpenMP support. MPFR and the test oracle are never packaged.
     """
     if sys.platform != "darwin":
         raise RuntimeError("metal-ozaki-fp64 native Metal libraries require macOS (darwin).")
@@ -422,22 +400,7 @@ def build_native_libraries(
     cxx_cmd = shlex.split(os.environ.get("CXX", "")) or ["clang++"]
     archflags = shlex.split(os.environ.get("ARCHFLAGS", ""))
 
-    mpfr_dir = _resolve_opt_prefix(
-        "MPFR_DIR",
-        "OZAKI_WHEEL_WITH_MPFR",
-        ("/opt/homebrew/opt/mpfr", "/usr/local/opt/mpfr"),
-    )
-    gmp_dir = _resolve_opt_prefix(
-        "GMP_DIR",
-        "OZAKI_WHEEL_WITH_MPFR",
-        ("/opt/homebrew/opt/gmp", "/usr/local/opt/gmp"),
-        allow_autodetect=(mpfr_dir is not None),
-    )
-    libomp_dir = _resolve_opt_prefix(
-        "LIBOMP_DIR",
-        "OZAKI_WHEEL_WITH_OMP",
-        ("/opt/homebrew/opt/libomp", "/usr/local/opt/libomp"),
-    )
+    libomp_dir = _openmp_prefix()
 
     cflags_base = [
         *archflags,
@@ -450,23 +413,6 @@ def build_native_libraries(
         str(root / "csrc/include"),
         "-fPIC",
     ]
-    ldflags_opt: list[str] = []
-    if mpfr_dir is not None and gmp_dir is not None:
-        mpfr_flags = [
-            "-DOZAKI_HAVE_MPFR",
-            f"-I{mpfr_dir / 'include'}",
-            f"-I{gmp_dir / 'include'}",
-        ]
-        cflags_base.extend(mpfr_flags)
-        ldflags_opt.extend([
-            f"-L{mpfr_dir / 'lib'}",
-            "-lmpfr",
-            f"-L{gmp_dir / 'lib'}",
-            "-lgmp",
-            f"-Wl,-rpath,{mpfr_dir / 'lib'}",
-            f"-Wl,-rpath,{gmp_dir / 'lib'}",
-        ])
-
     omp_cflags: list[str] = []
     omp_ldflags: list[str] = []
     if libomp_dir is not None:
@@ -482,7 +428,7 @@ def build_native_libraries(
             f"-Wl,-rpath,{libomp_dir / 'lib'}",
         ]
 
-    # Fingerprint build flags so toggling MPFR/OMP/deployment target/compiler invalidates stale `.o` files.
+    # Fingerprint build flags so toggling OpenMP/deployment target/compiler invalidates stale `.o` files.
     build_fingerprint = {
         "cc": cc_cmd,
         "cxx": cxx_cmd,
@@ -490,14 +436,13 @@ def build_native_libraries(
         "archflags": archflags,
         "deployment_target": deployment_target or "",
         "min_os_flags": min_os_flags,
-        "mpfr_dir": str(mpfr_dir) if mpfr_dir is not None else "",
-        "gmp_dir": str(gmp_dir) if gmp_dir is not None else "",
         "libomp_dir": str(libomp_dir) if libomp_dir is not None else "",
         "cflags_base": cflags_base,
         "omp_cflags": omp_cflags,
-        "ldflags_opt": ldflags_opt,
         "omp_ldflags": omp_ldflags,
         "sources": manifest,
+        "headers": {str(p.relative_to(root)): sha256(p.read_bytes()).hexdigest()
+                    for p in _header_deps(root)},
     }
 
     flags_file = obj_dir / _BUILD_FLAGS_FINGERPRINT_NAME
@@ -516,20 +461,14 @@ def build_native_libraries(
         for old_obj in obj_dir.glob("*.o"):
             old_obj.unlink(missing_ok=True)
 
-    headers = _header_deps(root)
-
     # 1. Core libmetal_ozaki_core.dylib (zero Accelerate linkage)
-    core_strict = manifest["csrc_strict"]
     core_objs: list[Path] = []
-    for rel in core_strict + manifest["csrc_rest"]:
+    for rel in manifest["csrc_strict"]:
         src = root / rel
         obj = obj_dir / (src.stem + ".o")
         core_objs.append(obj)
-        if effective_force or not _is_up_to_date(obj, [src] + headers):
-            flags = list(cflags_base)
-            if rel in core_strict:
-                flags.append("-ffp-contract=off")
-            flags.extend(omp_cflags)
+        if effective_force or not _is_up_to_date(obj, [src]):
+            flags = [*cflags_base, "-ffp-contract=off", *omp_cflags]
             _run_cmd([*cc_cmd, *flags, "-c", str(src), "-o", str(obj)], cwd=root)
 
     # SME instructions are emitted only by the Darwin arm64 assembly slice.
@@ -546,7 +485,7 @@ def build_native_libraries(
             [
                 *cc_cmd, *archflags, *min_os_flags, "-shared", "-o", str(lib_core),
                 *[str(o) for o in core_objs],
-                "-ldl", "-lm", *ldflags_opt, *omp_ldflags,
+                "-ldl", "-lm", *omp_ldflags,
                 "-Wl,-install_name,@rpath/libmetal_ozaki_core.dylib",
             ],
             cwd=root,
@@ -558,12 +497,11 @@ def build_native_libraries(
         src = root / rel
         obj = obj_dir / (src.stem + ".o")
         metal_objs.append(obj)
-        if effective_force or not _is_up_to_date(obj, [src] + headers):
-            warnings = ["-Werror"] if rel in manifest["phase678_strict_objs"] else []
+        if effective_force or not _is_up_to_date(obj, [src]):
             _run_cmd(
                 [
                     *cxx_cmd, *archflags, *min_os_flags, "-std=c++17", "-O3", "-ffp-contract=off",
-                    "-Wall", "-Wextra", *warnings, "-fPIC", "-fobjc-arc",
+                    "-Wall", "-Wextra", "-Werror", "-fPIC", "-fobjc-arc",
                     "-I", str(root / "csrc/include"),
                     '-DOZAKI_DEFAULT_SHADER_DIR="csrc/metal/shaders"',
                     "-c", str(src), "-o", str(obj),
@@ -598,7 +536,7 @@ def build_native_libraries(
         name = interpose_lib_names.get(src.stem, f"libmetal_{src.stem}")
         dylib = out_dir / f"{name}.dylib"
         artifacts[name] = dylib
-        if effective_force or not _is_up_to_date(dylib, [src] + headers):
+        if effective_force or not _is_up_to_date(dylib, [src]):
             frameworks = (
                 ["-framework", "Accelerate"]
                 if name == "libmetal_ozaki_interpose_accelerate"
@@ -644,12 +582,13 @@ def stage_native_bundle(
     for shared_hdr in sorted((repo_root / "csrc/metal").glob("*shared*.h")):
         shutil.copy2(shared_hdr, native_dir / shared_hdr.name)
 
-    shaders = sorted((repo_root / "csrc/metal/shaders").glob("*.metal"))
-    shader_names = {src.name for src in shaders}
-    for staged in shaders_dst.glob("*.metal"):
-        if staged.name not in shader_names:
+    shader_dir = repo_root / "csrc/metal/shaders"
+    shader_suffixes = (".metal", ".metal.h")
+    shaders = {p.name: p for p in shader_dir.iterdir() if p.name.endswith(shader_suffixes)}
+    for staged in shaders_dst.iterdir():
+        if staged.name.endswith(shader_suffixes) and staged.name not in shaders:
             staged.unlink()
-    for metal_src in shaders:
+    for metal_src in sorted(shaders.values()):
         shutil.copy2(metal_src, shaders_dst / metal_src.name)
 
     return native_dir
@@ -709,7 +648,7 @@ def maybe_build_mlx_extension(
                 f"OZAKI_BUILD_MLX=1 requested, but required build tool(s) are missing: "
                 f"{', '.join(missing)}. A pip isolated build does not see MLX or nanobind "
                 'installed in your environment. From the repository root, run '
-                '`python -m pip install "setuptools>=68" wheel "mlx>=0.32.5" '
+                '`python -m pip install "setuptools>=77.0.3" wheel "mlx>=0.32.5" '
                 '"nanobind>=2.4" cmake "numpy>=2.0" "scipy-openblas32>=0.3.28"`, then '
                 '`OZAKI_BUILD_MLX=1 python -m pip install --no-build-isolation --no-deps ".[mlx]"`.'
             )
@@ -752,8 +691,8 @@ def maybe_build_mlx_extension(
             raise
         _purge_staged_mlx_extensions(repo_root, pkg_dest_dir)
         sys.stderr.write(
-            f"[ozaki setup.py] Optional _ozaki_mlx CMake build skipped ({exc}); "
-            "Python mx.custom_function fallback remains available.\n"
+            f"[ozaki setup.py] Optional _ozaki_mlx CMake build skipped ({exc}). "
+            "Native MLX support is unavailable.\n"
         )
         return None
 

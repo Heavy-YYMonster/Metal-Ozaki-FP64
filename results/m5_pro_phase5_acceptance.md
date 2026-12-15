@@ -1,6 +1,6 @@
 # Metal-Ozaki-FP64 Phase 5 Report — Apple M5 Pro (Full Suite)
 
-> Commit IDs in this archive refer to the private development history; the public release corresponding to the arXiv v1 manuscript is tagged `paper-v1`.
+> The code for the arXiv v1 paper is tagged `paper-v1`.
 
 ## Hardware & Protocol Fingerprint
 
