@@ -1,20 +1,4 @@
-"""Phase 2 High-s (s in {19, 20, 21, 22, 23, 24}) Metal CRT & encode verification suite.
-
-Verifies 64-point exact fractions.Fraction 0-ULP quantized parity and native-FP64
-accuracy across s in {19..24} for:
-  - Fast path (alpha=1, beta=0, RowMajor) in both default vec2 (OZAKI_CRT_HIGH_S_VEC2
-    unset/empty) and explicit OZAKI_CRT_HIGH_S_VEC2=0 (vec4), plus auto-selected vec2
-    (N % 4 == 2) and odd-N scalar fallback,
-  - Pow2 epilogue (alpha=-1, beta=1) in RowMajor and ColMajor (both swapped square and
-    unswapped tall-skinny M > 2*N exercising const_colmajor_ep_pow2),
-  - General epilogue (alpha=0.1, beta=0.3) and single-vs-double rounding discriminator,
-  - High-s GPU encode shift regimes (12 <= total_shift < 64 fast path and total_shift >= 64),
-  - wide_phi4 exponent-spread inputs where s=20 beats FP64 machine epsilon,
-  - Pre-write non-finite contract (NaN/Inf in A, B, C leaves C bit-for-bit untouched in
-    explicit Metal mode for both default vec2 and explicit OZAKI_CRT_HIGH_S_VEC2=0 vec4),
-  - Lazy ozaki_crt_high_s.metal loading safety after chdir("/"),
-  - Batched fallback (s=19..24) and upper-triangular GPU DSYRK Cholesky (s=19..24).
-"""
+"""CRT widths, epilogues, encoding shifts and pre-write guards for s=19..24."""
 
 from __future__ import annotations
 
@@ -23,25 +7,20 @@ import math
 import numpy as np
 import pytest
 
-import metal_ozaki
-from metal_ozaki._lib import (
+import _oracle as c_oracle
+from _gemm_checks import check_bits, check_nonfinite
+from acceptance_numerics import ulp_distance
+from metal_ozaki._abi import (
+    OZAKI_BACKEND_METAL,
     OZAKI_CRT_EXACT_INT,
     OZAKI_CRT_LIMB16,
-    OZAKI_DIST_PHI,
+    OZAKI_PRECISION_EMULATED_INT8,
     OZAKI_SCALE_ACCU,
     OZAKI_SCALE_FAST,
 )
-from metal_ozaki.metal import (
-    OZAKI_BACKEND_ACCELERATE,
-    OZAKI_BACKEND_CPU_NEON,
-    OZAKI_BACKEND_METAL,
-    OZAKI_BACKEND_OPENBLAS,
-    OZAKI_PRECISION_EMULATED_INT8,
-    OZAKI_PRECISION_NATIVE_FP64,
-    MetalContext,
-    metal_has_phase4_blas,
-)
-from metal_ozaki.solver import hybrid_cholesky_factor
+from _oracle import OZAKI_DIST_PHI
+from metal_ozaki import MetalContext, metal_is_available
+from _solver_helpers import hybrid_cholesky_factor
 from py_oracle import (
     STANDARD_MODULI,
     exact_f64_add,
@@ -54,29 +33,18 @@ from py_oracle import (
 HIGH_S_VALUES = (19, 20, 21, 22, 23, 24)
 FP64_EPS = float(np.finfo(np.float64).eps)
 
-requires_phase4_metal_blas = pytest.mark.skipif(
-    not metal_has_phase4_blas(),
-    reason="libmetal_ozaki.dylib does not export Phase 4 Metal BLAS symbols or Metal is unavailable",
+VEC2 = "OZAKI_CRT_HIGH_S_VEC2"
+
+pytestmark = pytest.mark.skipif(
+    not metal_is_available(),
+    reason="libmetal_ozaki.dylib does not export Metal BLAS symbols or Metal is unavailable",
 )
 
 
-@pytest.fixture(scope="module")
-def ctx():
-    with MetalContext() as c:
-        yield c
-
-
-def _ulp_distance(a: float, b: float) -> int:
-    """Exact IEEE-754 binary64 ULP distance between two finite floats."""
-    ba = f64_bits(float(a))
-    bb = f64_bits(float(b))
-    ia = -(ba & 0x7FFFFFFFFFFFFFFF) if (ba >> 63) else ba
-    ib = -(bb & 0x7FFFFFFFFFFFFFFF) if (bb >> 63) else bb
-    return abs(ia - ib)
-
-
-def _max_ulp(got: np.ndarray, ref: np.ndarray) -> int:
-    return max(_ulp_distance(x, y) for x, y in zip(got.ravel(), ref.ravel()))
+def _check_zero_ulp(actual, expected):
+    assert actual.shape == expected.shape
+    for index in np.ndindex(actual.shape):
+        assert ulp_distance(actual[index], expected[index]) == 0, f"at {index}"
 
 
 def _componentwise_rel_err(
@@ -118,427 +86,212 @@ def _unquant_staged_blas(
     return out
 
 
-def _run_fraction_oracle(
-    A: np.ndarray,
-    B: np.ndarray,
-    C0: np.ndarray | None,
-    alpha: float,
-    beta: float,
-    s: int,
-    scale_mode: int = OZAKI_SCALE_FAST,
-) -> dict:
-    _, tr = metal_ozaki.dgemm_ref(A, B, s=s, scale_mode=scale_mode, return_trace=True)
+def _run_fraction_oracle(a, b, c0, alpha, beta, s, scale_mode=OZAKI_SCALE_FAST):
+    _, trace = c_oracle.dgemm_ref(a, b, s=s, scale_mode=scale_mode, return_trace=True)
     oracle = ozaki_blas_exact_python(
-        A,
-        B,
-        C0,
-        alpha,
-        beta,
-        STANDARD_MODULI[:s],
-        tr["mu_A"].tolist(),
-        tr["nu_B"].tolist(),
+        a, b, c0, alpha, beta, STANDARD_MODULI[:s], trace["mu_A"].tolist(), trace["nu_B"].tolist()
     )
     assert oracle["range_violations"] == 0
     return oracle
 
 
-# ---------------------------------------------------------------------------
-# 1. Fast path (alpha=1, beta=0, RowMajor): 64-pt Fraction 0-ULP + vec4 vs vec2
-# ---------------------------------------------------------------------------
+def _product(ctx, a, b, s, *, alpha=1.0, scale_mode=OZAKI_SCALE_FAST, **options):
+    return ctx.gemm(a, b, alpha=alpha, beta=0.0, s=s, scale_mode=scale_mode,
+                    crt_mode=OZAKI_CRT_LIMB16, backend="metal", **options)
 
 
-@requires_phase4_metal_blas
+def _normal_matrices(seed, m, n, k, order):
+    rng = np.random.default_rng(seed)
+    return [rng.standard_normal(shape).copy(order=order) for shape in ((m, k), (k, n), (m, n))]
+
+
 @pytest.mark.parametrize("s", HIGH_S_VALUES)
 def test_high_s_fast_path_64pt_fraction_vec4_and_vec2(ctx, monkeypatch, s):
     rng = np.random.default_rng(7100 + s)
-    M, N, K = 8, 8, 64  # 64 exact output points; N % 4 == 0 hits const_vec4 / const_vec2
-    A = rng.standard_normal((M, K))
-    B = rng.standard_normal((K, N))
+    a = rng.standard_normal((8, 64))
+    b = rng.standard_normal((64, 8))
+    oracle = _run_fraction_oracle(a, b, None, 1.0, 0.0, s)
 
-    oracle = _run_fraction_oracle(A, B, None, 1.0, 0.0, s, OZAKI_SCALE_FAST)
-    expected_quant = oracle["C_quant_staged"]
-    expected_unquant = oracle["C_unquant_exact"]
+    def check_width():
+        got, info = _product(ctx, a, b, s, return_info=True)
+        assert info["actual_backend"] == OZAKI_BACKEND_METAL
+        assert info["precision_semantics"] == OZAKI_PRECISION_EMULATED_INT8
+        assert info["actual_s"] == s
+        check_bits(got, oracle["C_quant_staged"])
+        _check_zero_ulp(got, oracle["C_unquant_exact"])
+        return got
 
-    # Default low-register-pressure vec2 constant CRT path (OZAKI_CRT_HIGH_S_VEC2 unset).
-    monkeypatch.delenv("OZAKI_CRT_HIGH_S_VEC2", raising=False)
-    c_vec2, info_v2 = ctx.gemm(
-        A, B, alpha=1.0, beta=0.0, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal", return_info=True,
-    )
-    assert info_v2["actual_backend"] == OZAKI_BACKEND_METAL
-    assert info_v2["precision_semantics"] == OZAKI_PRECISION_EMULATED_INT8
-    assert info_v2["actual_s"] == s
-    assert np.array_equal(c_vec2.view(np.uint64), expected_quant.view(np.uint64))
-    assert _max_ulp(c_vec2, expected_unquant) == 0
+    monkeypatch.delenv(VEC2, raising=False)
+    default = check_width()
+    monkeypatch.setenv(VEC2, "0")
+    check_bits(check_width(), default)
+    # Empty selects the default vec2 and the two false spellings select vec4.
+    for value in ("", "n", "F"):
+        monkeypatch.setenv(VEC2, value)
+        check_bits(_product(ctx, a, b, s), default)
 
-    # Explicit vec4 diagnostic path (OZAKI_CRT_HIGH_S_VEC2=0).
-    monkeypatch.setenv("OZAKI_CRT_HIGH_S_VEC2", "0")
-    c_vec4, info_v4 = ctx.gemm(
-        A, B, alpha=1.0, beta=0.0, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal", return_info=True,
-    )
-    assert info_v4["actual_backend"] == OZAKI_BACKEND_METAL
-    assert info_v4["actual_s"] == s
-    assert np.array_equal(c_vec4.view(np.uint64), c_vec2.view(np.uint64))
-    assert np.array_equal(c_vec4.view(np.uint64), expected_quant.view(np.uint64))
-    assert _max_ulp(c_vec4, expected_unquant) == 0
-
-    # Empty string stays on default vec2; explicit 'n'/'f' select vec4 cleanly.
-    for val in ("", "n", "F"):
-        monkeypatch.setenv("OZAKI_CRT_HIGH_S_VEC2", val)
-        c_chk = ctx.gemm(
-            A, B, alpha=1.0, beta=0.0, s=s,
-            scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-            backend="metal",
-        )
-        assert np.array_equal(c_chk.view(np.uint64), c_vec2.view(np.uint64))
-
-    # Cross-check against C11 exact-integer reference.
-    c_ref = np.zeros((M, N), dtype=np.float64)
-    metal_ozaki.dgemm_blas_ref(
-        A, B, alpha=1.0, beta=0.0, C=c_ref, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_EXACT_INT,
-    )
-    assert np.array_equal(c_vec2.view(np.uint64), c_ref.view(np.uint64))
+    ref = np.zeros((8, 8))
+    c_oracle.dgemm_blas_ref(a, b, alpha=1.0, beta=0.0, C=ref, s=s,
+                            scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_EXACT_INT)
+    check_bits(default, ref)
 
 
-@requires_phase4_metal_blas
 @pytest.mark.parametrize("s", HIGH_S_VALUES)
 @pytest.mark.parametrize("N", [10, 7])
 def test_high_s_fast_path_auto_vec2_and_odd_scalar(ctx, monkeypatch, s, N):
-    """N=10 (N%4==2) auto-selects const_vec2 even with vec2 disabled; N=7 uses odd scalar fallback."""
-    monkeypatch.setenv("OZAKI_CRT_HIGH_S_VEC2", "0")
+    """N=10 forces vec2 even when disabled. Odd N=7 uses the scalar path."""
+    monkeypatch.setenv(VEC2, "0")
     rng = np.random.default_rng(7150 + s * 13 + N)
-    M, K = 6, 48
-    A = rng.standard_normal((M, K))
-    B = rng.standard_normal((K, N))
-
-    oracle = _run_fraction_oracle(A, B, None, 1.0, 0.0, s, OZAKI_SCALE_FAST)
-    got = ctx.gemm(
-        A, B, alpha=1.0, beta=0.0, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal",
-    )
-    assert np.array_equal(got.view(np.uint64), oracle["C_quant_staged"].view(np.uint64))
-    assert _max_ulp(got, oracle["C_unquant_exact"]) == 0
+    a = rng.standard_normal((6, 48))
+    b = rng.standard_normal((48, N))
+    oracle = _run_fraction_oracle(a, b, None, 1.0, 0.0, s)
+    got = _product(ctx, a, b, s)
+    check_bits(got, oracle["C_quant_staged"])
+    _check_zero_ulp(got, oracle["C_unquant_exact"])
 
 
-# ---------------------------------------------------------------------------
-# 2. Pow2 epilogue (alpha=-1, beta=1): RowMajor + ColMajor (swapped & unswapped)
-# ---------------------------------------------------------------------------
+def _check_epilogue(ctx, a, b, c0, alpha, beta, s, order, *, report=True):
+    """Compare quantized bits, staged FP64 rounding and the unquantized exact error."""
+    oracle = _run_fraction_oracle(a, b, c0, alpha, beta, s)
+    got = c0.copy(order=order)
+    options = dict(alpha=alpha, beta=beta, C=got, order=order, s=s, scale_mode=OZAKI_SCALE_FAST,
+                   crt_mode=OZAKI_CRT_LIMB16, backend="metal")
+    if report:
+        _, info = ctx.gemm(a, b, return_info=True, **options)
+        assert info["actual_backend"] == OZAKI_BACKEND_METAL
+        assert info["actual_s"] == s
+    else:
+        ctx.gemm(a, b, **options)
+    check_bits(got, oracle["C_quant_staged"])
+    _check_zero_ulp(got, _unquant_staged_blas(a, b, c0, alpha, beta))
+    error = _componentwise_rel_err(got, oracle["C_unquant_exact"], a, b, alpha=alpha, beta=beta, C0=c0)
+    assert error < FP64_EPS
+    return got
 
 
-@requires_phase4_metal_blas
 @pytest.mark.parametrize("s", HIGH_S_VALUES)
-@pytest.mark.parametrize(
-    ("order", "M", "N"),
-    [
-        ("C", 8, 8),   # 64-pt RowMajor -> crt_limb16_const_vec4_ep_pow2_s{S}
-        ("F", 8, 8),   # 64-pt square ColMajor -> swapped RowMajor const_vec4_ep_pow2
-        ("F", 16, 4),  # 64-pt tall-skinny ColMajor (M > 2*N) -> crt_limb16_const_colmajor_ep_pow2_s{S}
-    ],
-)
+@pytest.mark.parametrize(("order", "M", "N"), [
+    ("C", 8, 8),   # row major
+    ("F", 8, 8),   # column major with swapped operands
+    ("F", 16, 4),  # M > 2*N uses the direct column-major epilogue
+])
 def test_high_s_pow2_epilogue_64pt_fraction_rowmajor_and_colmajor(ctx, s, order, M, N):
-    rng = np.random.default_rng(7200 + s * 17 + M)
-    K = 48
-    A = np.array(rng.standard_normal((M, K)), dtype=np.float64, order=order)
-    B = np.array(rng.standard_normal((K, N)), dtype=np.float64, order=order)
-    C0 = np.array(rng.standard_normal((M, N)), dtype=np.float64, order=order)
-
-    oracle = _run_fraction_oracle(A, B, C0, -1.0, 1.0, s, OZAKI_SCALE_FAST)
-
-    C_gpu = C0.copy(order=order)
-    _, info = ctx.gemm(
-        A, B, alpha=-1.0, beta=1.0, C=C_gpu, order=order, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal", return_info=True,
-    )
-    assert info["actual_backend"] == OZAKI_BACKEND_METAL
-    assert info["actual_s"] == s
-    assert np.array_equal(C_gpu.view(np.uint64), oracle["C_quant_staged"].view(np.uint64))
-    assert _max_ulp(C_gpu, _unquant_staged_blas(A, B, C0, -1.0, 1.0)) == 0
-    assert _componentwise_rel_err(C_gpu, oracle["C_unquant_exact"], A, B, alpha=-1.0, beta=1.0, C0=C0) < FP64_EPS
-
-    # Also verify non-unit power-of-2 alpha=0.5, beta=-1.0 on the same kernel family.
-    oracle_p2 = _run_fraction_oracle(A, B, C0, 0.5, -1.0, s, OZAKI_SCALE_FAST)
-    C_gpu2 = C0.copy(order=order)
-    ctx.gemm(
-        A, B, alpha=0.5, beta=-1.0, C=C_gpu2, order=order, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal",
-    )
-    assert np.array_equal(C_gpu2.view(np.uint64), oracle_p2["C_quant_staged"].view(np.uint64))
-    assert _max_ulp(C_gpu2, _unquant_staged_blas(A, B, C0, 0.5, -1.0)) == 0
-    assert _componentwise_rel_err(C_gpu2, oracle_p2["C_unquant_exact"], A, B, alpha=0.5, beta=-1.0, C0=C0) < FP64_EPS
+    a, b, c0 = _normal_matrices(7200 + s * 17 + M, M, N, 48, order)
+    _check_epilogue(ctx, a, b, c0, -1.0, 1.0, s, order)
+    _check_epilogue(ctx, a, b, c0, 0.5, -1.0, s, order, report=False)
 
 
-@requires_phase4_metal_blas
 @pytest.mark.parametrize("s", HIGH_S_VALUES)
 def test_high_s_colmajor_ep_pow2_multi_tile_parity(ctx, s):
-    """M=68, N=16 (M > 2*N) spans multiple 32x16 shared-mem tiles in colmajor_ep_pow2."""
-    rng = np.random.default_rng(7250 + s)
-    M, N, K = 68, 16, 48
-    A = np.array(rng.standard_normal((M, K)), dtype=np.float64, order="F")
-    B = np.array(rng.standard_normal((K, N)), dtype=np.float64, order="F")
-    C0 = np.array(rng.standard_normal((M, N)), dtype=np.float64, order="F")
-
-    C_gpu = C0.copy(order="F")
-    ctx.gemm(
-        A, B, alpha=-1.0, beta=1.0, C=C_gpu, order="F", s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal",
-    )
-    C_ref = C0.copy(order="F")
-    metal_ozaki.dgemm_blas_ref(
-        A, B, alpha=-1.0, beta=1.0, C=C_ref, order="F", s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_EXACT_INT,
-    )
-    assert np.array_equal(C_gpu.view(np.uint64), C_ref.view(np.uint64))
+    """M=68, N=16 spans multiple 32x16 shared-memory tiles."""
+    a, b, c0 = _normal_matrices(7250 + s, 68, 16, 48, "F")
+    options = dict(alpha=-1.0, beta=1.0, order="F", s=s, scale_mode=OZAKI_SCALE_FAST)
+    got = c0.copy(order="F")
+    ctx.gemm(a, b, C=got, crt_mode=OZAKI_CRT_LIMB16, backend="metal", **options)
+    ref = c0.copy(order="F")
+    c_oracle.dgemm_blas_ref(a, b, C=ref, crt_mode=OZAKI_CRT_EXACT_INT, **options)
+    check_bits(got, ref)
 
 
-# ---------------------------------------------------------------------------
-# 3. General epilogue (alpha=0.1, beta=0.3) & single-rounding discriminator
-# ---------------------------------------------------------------------------
-
-
-@requires_phase4_metal_blas
 @pytest.mark.parametrize("s", HIGH_S_VALUES)
 @pytest.mark.parametrize("order", ["C", "F"])
 def test_high_s_general_epilogue_64pt_fraction(ctx, s, order):
-    rng = np.random.default_rng(7300 + s)
-    M, N, K = 8, 8, 48  # 64 exact output points
-    A = np.array(rng.standard_normal((M, K)), dtype=np.float64, order=order)
-    B = np.array(rng.standard_normal((K, N)), dtype=np.float64, order=order)
-    C0 = np.array(rng.standard_normal((M, N)), dtype=np.float64, order=order)
-
-    oracle = _run_fraction_oracle(A, B, C0, 0.1, 0.3, s, OZAKI_SCALE_FAST)
-
-    C_gpu = C0.copy(order=order)
-    _, info = ctx.gemm(
-        A, B, alpha=0.1, beta=0.3, C=C_gpu, order=order, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal", return_info=True,
-    )
-    assert info["actual_backend"] == OZAKI_BACKEND_METAL
-    assert info["actual_s"] == s
-    assert np.array_equal(C_gpu.view(np.uint64), oracle["C_quant_staged"].view(np.uint64))
-    assert _max_ulp(C_gpu, _unquant_staged_blas(A, B, C0, 0.1, 0.3)) == 0
-    assert _componentwise_rel_err(C_gpu, oracle["C_unquant_exact"], A, B, alpha=0.1, beta=0.3, C0=C0) < FP64_EPS
-
-    C_ref = C0.copy(order=order)
-    metal_ozaki.dgemm_blas_ref(
-        A, B, alpha=0.1, beta=0.3, C=C_ref, order=order, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_EXACT_INT,
-    )
-    assert np.array_equal(C_gpu.view(np.uint64), C_ref.view(np.uint64))
+    a, b, c0 = _normal_matrices(7300 + s, 8, 8, 48, order)
+    got = _check_epilogue(ctx, a, b, c0, 0.1, 0.3, s, order)
+    ref = c0.copy(order=order)
+    c_oracle.dgemm_blas_ref(a, b, alpha=0.1, beta=0.3, C=ref, order=order, s=s,
+                            scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_EXACT_INT)
+    check_bits(got, ref)
 
 
-@requires_phase4_metal_blas
 @pytest.mark.parametrize("s", HIGH_S_VALUES)
 def test_high_s_single_vs_double_rounding_alpha(ctx, s):
-    """Verify single-rounding u32x5/u32x6_mul_alpha_to_f64_rne_u2 on vec4 general epilogue."""
-    # Q = 2^54 + 2 on all 4 columns (N=4 exercises const_vec4_epilogue); alpha=1.5 distinguishes single vs double RNE.
-    A = np.tile(np.array([[float(1 << 52), 1.0]], dtype=np.float64), (4, 1))
-    B = np.tile(np.array([[4.0], [2.0]], dtype=np.float64), (1, 4))
-    oracle = _run_fraction_oracle(A, B, None, 1.5, 0.0, s, OZAKI_SCALE_FAST)
-    p_single = oracle["P_single_round"]
-    p_double = oracle["P_double_round"]
-    assert f64_bits(p_single[0, 0]) != f64_bits(p_double[0, 0])
-
-    got = ctx.gemm(
-        A, B, alpha=1.5, beta=0.0, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal",
-    )
-    assert np.array_equal(got.view(np.uint64), p_single.view(np.uint64))
+    """Q=2^54+2 and alpha=1.5 distinguish single and double rounding on all four lanes."""
+    a = np.tile(np.array([[float(1 << 52), 1.0]]), (4, 1))
+    b = np.tile(np.array([[4.0], [2.0]]), (1, 4))
+    oracle = _run_fraction_oracle(a, b, None, 1.5, 0.0, s)
+    single = oracle["P_single_round"]
+    assert f64_bits(single[0, 0]) != f64_bits(oracle["P_double_round"][0, 0])
+    check_bits(_product(ctx, a, b, s, alpha=1.5), single)
 
 
-# ---------------------------------------------------------------------------
-# 4. Large-tile encode (std_mod_tag=19..24, shifted & >=64 shift) + vec4 vs vec2
-# ---------------------------------------------------------------------------
-
-
-@requires_phase4_metal_blas
 @pytest.mark.parametrize("s", HIGH_S_VALUES)
 def test_high_s_encode_shift_regimes_and_vec2_parity(ctx, monkeypatch, s):
-    """Exercises GPU encode_std_fast<19..24> with both 12<=shift<64 and shift>=64, plus vec4 vs vec2."""
+    """Mix 12 <= shift < 64 and shift >= 64 in one row and column."""
     rng = np.random.default_rng(7400 + s)
-    M, N, K = 64, 64, 64
-    A = rng.standard_normal((M, K))
-    B = rng.standard_normal((K, N))
-    # Mix large and tiny entries within the same row/col to force both 12<=total_shift<64
-    # (emit_enc4_std_shift_fast) and total_shift>=64 (emit_enc4_to_planes fallback) in one call.
-    A[0, 0] = 1e6
-    A[0, 1:5] = np.array([1e-18, -2.5e-16, 3.0e-12, 1.0], dtype=np.float64)
-    B[0, 0] = -1e5
-    B[1:5, 0] = np.array([1e-17, 5.0e-14, -7.0e-10, 2.0], dtype=np.float64)
-
-    c_ref = np.zeros((M, N), dtype=np.float64)
-    metal_ozaki.dgemm_blas_ref(
-        A, B, alpha=1.0, beta=0.0, C=c_ref, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_EXACT_INT,
-    )
-
-    # Default vec2 path (OZAKI_CRT_HIGH_S_VEC2 unset).
-    monkeypatch.delenv("OZAKI_CRT_HIGH_S_VEC2", raising=False)
-    c_v2 = ctx.gemm(
-        A, B, alpha=1.0, beta=0.0, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal",
-    )
-    assert np.array_equal(c_v2.view(np.uint64), c_ref.view(np.uint64))
-
-    # Explicit vec4 path (OZAKI_CRT_HIGH_S_VEC2=0).
-    monkeypatch.setenv("OZAKI_CRT_HIGH_S_VEC2", "0")
-    c_v4 = ctx.gemm(
-        A, B, alpha=1.0, beta=0.0, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal",
-    )
-    assert np.array_equal(c_v4.view(np.uint64), c_v2.view(np.uint64))
+    a = rng.standard_normal((64, 64))
+    b = rng.standard_normal((64, 64))
+    a[0, :5] = [1e6, 1e-18, -2.5e-16, 3.0e-12, 1.0]
+    b[:5, 0] = [-1e5, 1e-17, 5.0e-14, -7.0e-10, 2.0]
+    ref = np.zeros((64, 64))
+    c_oracle.dgemm_blas_ref(a, b, alpha=1.0, beta=0.0, C=ref, s=s,
+                            scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_EXACT_INT)
+    monkeypatch.delenv(VEC2, raising=False)
+    default = _product(ctx, a, b, s)
+    check_bits(default, ref)
+    monkeypatch.setenv(VEC2, "0")
+    check_bits(_product(ctx, a, b, s), default)
 
 
-# ---------------------------------------------------------------------------
-# 5. wide_phi4 exponent-spread inputs: s=20 beats FP64 eps!
-# ---------------------------------------------------------------------------
-
-
-@requires_phase4_metal_blas
 def test_high_s_wide_phi4_s20_beats_fp64_eps(ctx, monkeypatch):
-    """On wide_phi4 (exp(4 * randn)), s=20 beats FP64 eps and matches exact Fraction."""
-    M, N, K = 8, 8, 64  # 64 exact Fraction points
-    A = metal_ozaki.generate_matrix(M, K, OZAKI_DIST_PHI, 4.0, seed=5041)
-    B = metal_ozaki.generate_matrix(K, N, OZAKI_DIST_PHI, 4.0, seed=5042)
+    """Wide exponent spread makes s=20 more accurate than s=16."""
+    a = c_oracle.generate_matrix(8, 64, OZAKI_DIST_PHI, 4.0, seed=5041)
+    b = c_oracle.generate_matrix(64, 8, OZAKI_DIST_PHI, 4.0, seed=5042)
+    exact = fraction_blas_f64(a, b, None, 1.0, 0.0)
+    c16 = _product(ctx, a, b, 16, scale_mode=OZAKI_SCALE_ACCU)
+    err16 = _componentwise_rel_err(c16, exact, a, b)
 
-    exact_unquant = fraction_blas_f64(A, B, None, 1.0, 0.0)
+    oracle = _run_fraction_oracle(a, b, None, 1.0, 0.0, 20, OZAKI_SCALE_ACCU)
+    monkeypatch.delenv(VEC2, raising=False)
+    default = _product(ctx, a, b, 20, scale_mode=OZAKI_SCALE_ACCU)
+    monkeypatch.setenv(VEC2, "0")
+    vec4 = _product(ctx, a, b, 20, scale_mode=OZAKI_SCALE_ACCU)
+    check_bits(default, oracle["C_quant_staged"])
+    check_bits(vec4, default)
+    err20 = _componentwise_rel_err(default, exact, a, b)
+    assert err20 < FP64_EPS
+    assert err20 < err16
 
-    c_s16 = ctx.gemm(
-        A, B, alpha=1.0, beta=0.0, s=16,
-        scale_mode=OZAKI_SCALE_ACCU, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal",
-    )
-    err_s16 = _componentwise_rel_err(c_s16, exact_unquant, A, B)
-
-    # Verify s=20 in both default vec2 and explicit OZAKI_CRT_HIGH_S_VEC2=0 (vec4) beats FP64 eps!
-    oracle_s20 = _run_fraction_oracle(A, B, None, 1.0, 0.0, 20, OZAKI_SCALE_ACCU)
-    monkeypatch.delenv("OZAKI_CRT_HIGH_S_VEC2", raising=False)
-    c_s20_v2 = ctx.gemm(
-        A, B, alpha=1.0, beta=0.0, s=20,
-        scale_mode=OZAKI_SCALE_ACCU, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal",
-    )
-    monkeypatch.setenv("OZAKI_CRT_HIGH_S_VEC2", "0")
-    c_s20_v4 = ctx.gemm(
-        A, B, alpha=1.0, beta=0.0, s=20,
-        scale_mode=OZAKI_SCALE_ACCU, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal",
-    )
-    assert np.array_equal(c_s20_v2.view(np.uint64), oracle_s20["C_quant_staged"].view(np.uint64))
-    assert np.array_equal(c_s20_v4.view(np.uint64), c_s20_v2.view(np.uint64))
-
-    err_s20 = _componentwise_rel_err(c_s20_v2, exact_unquant, A, B)
-    assert err_s20 < FP64_EPS, f"Expected s=20 wide_phi4 rel err < {FP64_EPS:.3e}, got {err_s20:.3e}"
-    assert err_s20 < err_s16
-
-    # Also verify FAST scaling across all s in {19..24} has 0-ULP quantized parity on wide_phi4.
-    monkeypatch.delenv("OZAKI_CRT_HIGH_S_VEC2", raising=False)
+    monkeypatch.delenv(VEC2, raising=False)
     for s in HIGH_S_VALUES:
-        oracle_f = _run_fraction_oracle(A, B, None, 1.0, 0.0, s, OZAKI_SCALE_FAST)
-        c_got = ctx.gemm(
-            A, B, alpha=1.0, beta=0.0, s=s,
-            scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-            backend="metal",
-        )
-        assert np.array_equal(c_got.view(np.uint64), oracle_f["C_quant_staged"].view(np.uint64))
+        fast = _run_fraction_oracle(a, b, None, 1.0, 0.0, s)
+        got = _product(ctx, a, b, s)
+        check_bits(got, fast["C_quant_staged"])
         if s >= 20:
-            err_fast = _componentwise_rel_err(c_got, exact_unquant, A, B)
-            assert err_fast < FP64_EPS, f"s={s} FAST wide_phi4 err {err_fast:.3e} >= {FP64_EPS:.3e}"
+            assert _componentwise_rel_err(got, exact, a, b) < FP64_EPS, f"s={s}"
 
 
-# ---------------------------------------------------------------------------
-# 6. Pre-write non-finite contract (A, B, C) across s=19..24 (vec4 & vec2)
-# ---------------------------------------------------------------------------
-
-
-@requires_phase4_metal_blas
 @pytest.mark.parametrize("s", HIGH_S_VALUES)
 @pytest.mark.parametrize("use_vec2", [True, False])
 def test_high_s_prewrite_nonfinite_leaves_c_untouched(ctx, monkeypatch, s, use_vec2):
     if use_vec2:
-        monkeypatch.delenv("OZAKI_CRT_HIGH_S_VEC2", raising=False)
+        monkeypatch.delenv(VEC2, raising=False)
     else:
-        monkeypatch.setenv("OZAKI_CRT_HIGH_S_VEC2", "0")
-
+        monkeypatch.setenv(VEC2, "0")
     rng = np.random.default_rng(7600 + s)
-    M, N, K = 8, 8, 16
-    A_base = rng.uniform(-1.0, 1.0, size=(M, K))
-    B_base = rng.uniform(-1.0, 1.0, size=(K, N))
-    C_base = rng.uniform(-1.0, 1.0, size=(M, N))
-
-    cases = (
+    a = rng.uniform(-1.0, 1.0, size=(8, 16))
+    b = rng.uniform(-1.0, 1.0, size=(16, 8))
+    c0 = rng.uniform(-1.0, 1.0, size=(8, 8))
+    for source, bad_val, alpha, beta in (
         ("A", math.nan, 1.0, 0.0),
         ("A", math.inf, -1.0, 1.0),
         ("B", -math.inf, 1.0, 0.0),
         ("B", math.nan, 0.1, 0.3),
         ("C", math.nan, -1.0, 1.0),
         ("C", math.inf, 0.1, 0.3),
-    )
-    for source, bad_val, alpha, beta in cases:
-        A = A_base.copy()
-        B = B_base.copy()
-        C0 = C_base.copy()
-        if source == "A":
-            A[-1, -1] = bad_val
-        elif source == "B":
-            B[-1, -1] = bad_val
-        else:
-            C0[-1, -1] = bad_val
+    ):
+        x, y, z = a.copy(), b.copy(), c0.copy()
+        {"A": x, "B": y, "C": z}[source][-1, -1] = bad_val
+        check_nonfinite(ctx, x, y, z, alpha=alpha, beta=beta, s=s,
+                        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16)
 
-        # Explicit backend="metal" MUST reject and leave C bit-for-bit untouched.
-        C_metal = C0.copy()
-        with pytest.raises(RuntimeError):
-            ctx.gemm(
-                A, B, alpha=alpha, beta=beta, C=C_metal, s=s,
-                scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-                backend="metal",
-            )
-        assert np.array_equal(C_metal.view(np.uint64), C0.view(np.uint64))
-
-        # backend="auto" with auto_min_flops=1 attempts Metal and falls back cleanly.
-        C_auto = C0.copy()
-        _, info = ctx.gemm(
-            A, B, alpha=alpha, beta=beta, C=C_auto, s=s,
-            scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-            backend="auto", auto_min_flops=1, return_info=True,
-        )
-        assert info["fell_back_nonfinite"] is True
-        assert info["precision_semantics"] == OZAKI_PRECISION_NATIVE_FP64
-        assert info["actual_backend"] in (
-            OZAKI_BACKEND_CPU_NEON,
-            OZAKI_BACKEND_ACCELERATE,
-            OZAKI_BACKEND_OPENBLAS,
-        )
-        assert not np.all(np.isfinite(C_auto))
-
-    # beta == 0.0 MUST NEVER read NaN-poisoned C0 (both vec4 and vec2).
-    C_poison = np.full((M, N), math.nan, dtype=np.float64)
-    oracle = _run_fraction_oracle(A_base, B_base, None, 1.0, 0.0, s, OZAKI_SCALE_FAST)
-    ctx.gemm(
-        A_base, B_base, alpha=1.0, beta=0.0, C=C_poison, s=s,
-        scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-        backend="metal",
-    )
-    assert np.array_equal(C_poison.view(np.uint64), oracle["C_quant_staged"].view(np.uint64))
+    # A poisoned C is inactive for beta=0.
+    dest = np.full((8, 8), math.nan)
+    oracle = _run_fraction_oracle(a, b, None, 1.0, 0.0, s)
+    _product(ctx, a, b, s, C=dest)
+    check_bits(dest, oracle["C_quant_staged"])
 
 
-# ---------------------------------------------------------------------------
-# 7. High-s batched DGEMM fallback & GPU DSYRK Cholesky (upper CRT)
-# ---------------------------------------------------------------------------
-
-
-@requires_phase4_metal_blas
 @pytest.mark.parametrize("s", HIGH_S_VALUES)
 def test_high_s_batched_dgemm_parity(ctx, s):
     """s=19..24 batched calls cleanly bypass batched.lib (s<=18) to per-item Metal DGEMM."""
@@ -564,10 +317,9 @@ def test_high_s_batched_dgemm_parity(ctx, s):
             scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
             backend="metal",
         )
-        assert np.array_equal(C3_got[b].view(np.uint64), seq.view(np.uint64))
+        check_bits(C3_got[b], seq)
 
 
-@requires_phase4_metal_blas
 @pytest.mark.parametrize("s", (19, 20, 22, 24))
 def test_high_s_cholesky_gpu_dsyrk_upper_crt(ctx, s):
     """Hybrid Cholesky GPU_DSYRK exercises crt_limb16_const_vec4_ep_pow2_upper_s{S}."""
@@ -587,53 +339,28 @@ def test_high_s_cholesky_gpu_dsyrk_upper_crt(ctx, s):
     assert res["info"] == 0
     L_out = res["L"]
     # Strict upper triangle preserved bit-for-bit.
-    assert np.array_equal(L_out[iu].view(np.uint64), A_in[iu].view(np.uint64))
+    check_bits(L_out[iu], A_in[iu])
 
     L_lower = np.tril(L_out)
     rel_err = float(np.linalg.norm(L_lower @ L_lower.T - A, ord=np.inf) / np.linalg.norm(A, ord=np.inf))
     assert rel_err < 1e-14
 
 
-@requires_phase4_metal_blas
 def test_high_s_lazy_shader_load_survives_chdir_root(monkeypatch):
-    """Fresh MetalContext compiles only s<=18 at create(); lazy ozaki_crt_high_s.metal
-    loading for s=20 (default vec2, explicit vec4, and epilogue) succeeds after chdir('/')."""
-    rng = np.random.default_rng(7920)
-    M, N, K, s = 8, 8, 48, 20
-    A = rng.standard_normal((M, K))
-    B = rng.standard_normal((K, N))
-    C0 = rng.standard_normal((M, N))
-
-    oracle_fast = _run_fraction_oracle(A, B, None, 1.0, 0.0, s, OZAKI_SCALE_FAST)
-    oracle_ep = _run_fraction_oracle(A, B, C0, 0.1, 0.3, s, OZAKI_SCALE_FAST)
-
-    with MetalContext() as fresh_ctx:
+    """Exercise lazy shader lookup from the cached directory after chdir('/')."""
+    a, b, c0 = _normal_matrices(7920, 8, 8, 48, "C")
+    fast = _run_fraction_oracle(a, b, None, 1.0, 0.0, 20)
+    epilogue = _run_fraction_oracle(a, b, c0, 0.1, 0.3, 20)
+    with MetalContext() as fresh:
         monkeypatch.chdir("/")
-        # 1. Default vec2 path triggers lazy compile of ozaki_crt_high_s.metal from cached shader_dir.
-        monkeypatch.delenv("OZAKI_CRT_HIGH_S_VEC2", raising=False)
-        c_v2, info_v2 = fresh_ctx.gemm(
-            A, B, alpha=1.0, beta=0.0, s=s,
-            scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-            backend="metal", return_info=True,
-        )
-        assert info_v2["actual_backend"] == OZAKI_BACKEND_METAL
-        assert info_v2["actual_s"] == s
-        assert np.array_equal(c_v2.view(np.uint64), oracle_fast["C_quant_staged"].view(np.uint64))
-
-        # 2. Explicit vec4 diagnostic path (OZAKI_CRT_HIGH_S_VEC2=0) bit-exact vs default vec2.
-        monkeypatch.setenv("OZAKI_CRT_HIGH_S_VEC2", "0")
-        c_v4 = fresh_ctx.gemm(
-            A, B, alpha=1.0, beta=0.0, s=s,
-            scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-            backend="metal",
-        )
-        assert np.array_equal(c_v4.view(np.uint64), c_v2.view(np.uint64))
-
-        # 3. General epilogue path from ozaki_crt_high_s.metal under chdir("/").
-        c_ep = C0.copy()
-        fresh_ctx.gemm(
-            A, B, alpha=0.1, beta=0.3, C=c_ep, s=s,
-            scale_mode=OZAKI_SCALE_FAST, crt_mode=OZAKI_CRT_LIMB16,
-            backend="metal",
-        )
-        assert np.array_equal(c_ep.view(np.uint64), oracle_ep["C_quant_staged"].view(np.uint64))
+        monkeypatch.delenv(VEC2, raising=False)
+        default, info = _product(fresh, a, b, 20, return_info=True)
+        assert info["actual_backend"] == OZAKI_BACKEND_METAL
+        assert info["actual_s"] == 20
+        check_bits(default, fast["C_quant_staged"])
+        monkeypatch.setenv(VEC2, "0")
+        check_bits(_product(fresh, a, b, 20), default)
+        dest = c0.copy()
+        fresh.gemm(a, b, alpha=0.1, beta=0.3, C=dest, s=20, scale_mode=OZAKI_SCALE_FAST,
+                   crt_mode=OZAKI_CRT_LIMB16, backend="metal")
+        check_bits(dest, epilogue["C_quant_staged"])

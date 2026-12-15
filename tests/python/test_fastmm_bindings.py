@@ -12,9 +12,8 @@ import numpy as np
 import pytest
 
 import metal_ozaki
-from metal_ozaki import fastmm
-from metal_ozaki import metal
-from metal_ozaki.zgemm import Complex64
+from metal_ozaki import _abi as abi, linalg
+from metal_ozaki._abi import Complex64
 
 
 def test_fastmm_abi_and_optional_symbols():
@@ -26,18 +25,18 @@ def test_fastmm_abi_and_optional_symbols():
         "ozaki_smirnov_trim_workspace", "ozaki_fastmm_algo_name",
     )
     empty = SimpleNamespace()
-    fastmm.bind_fastmm(empty)
+    abi.bind_fastmm(empty)
     assert vars(empty) == {}
 
     lib = SimpleNamespace(**{name: (lambda *args: stub(*args)) for name in names})
-    fastmm.bind_fastmm(lib)
+    abi.bind_fastmm(lib)
     for name, dtype in zip(names, (ct.c_double, Complex64)):
         fn = getattr(lib, name)
         ptr = ct.POINTER(dtype)
         assert fn.argtypes == [
             ct.c_void_p, ct.c_int, ct.c_int, ct.c_int,
             dtype, ptr, ct.c_int, ptr, ct.c_int,
-            dtype, ptr, ct.c_int, ct.c_int, ct.c_int, ct.POINTER(fastmm.SmirnovInfo),
+            dtype, ptr, ct.c_int, ct.c_int, ct.c_int, ct.POINTER(abi.SmirnovInfo),
         ]
         assert fn.restype is ct.c_int
     assert lib.ozaki_smirnov_trim_workspace.argtypes == [ct.c_void_p]
@@ -45,45 +44,31 @@ def test_fastmm_abi_and_optional_symbols():
     assert lib.ozaki_fastmm_algo_name.argtypes == [ct.c_int]
     assert lib.ozaki_fastmm_algo_name.restype is ct.c_char_p
 
-    info = fastmm.SmirnovInfo
+    info = abi.SmirnovInfo
     assert ct.sizeof(info) == 88
     assert [getattr(info, name).offset for name, _ in info._fields_] == [
         0, 8, 16, 24, 32, 40, 48, 56, 64, 68, 72, 76, 80, 84,
     ]
-    assert not any(isinstance(node, ast.Assert) for node in ast.walk(ast.parse(inspect.getsource(fastmm))))
-    assert metal_ozaki.gemm_fastmm is fastmm.gemm_fastmm
-    assert inspect.signature(metal.MetalContext.gemm_fastmm).parameters["s"].default == 0
+    assert not any(isinstance(node, ast.Assert) for node in ast.walk(ast.parse(inspect.getsource(linalg))))
+    assert metal_ozaki.gemm_fastmm is linalg.gemm_fastmm
+    assert inspect.signature(linalg.MetalContext.gemm_fastmm).parameters["s"].default == 0
 
 
 @pytest.fixture
-def mocked_library(monkeypatch):
+def mocked_library(mock_native):
+    lib, context, lifecycle = mock_native
     calls = []
-    lifecycle = []
-
-    class Context:
-        def __enter__(self):
-            lifecycle.append("opened")
-            return self
-
-        def __exit__(self, *args):
-            lifecycle.append("closed")
-
-        def _require_open(self):
-            return 123
+    lib.pointer = 123
 
     def record(name, args):
         calls.append((name, args))
         if args[-1] is not None:
-            ct.cast(args[-1], ct.POINTER(fastmm.SmirnovInfo)).contents.algo_used = args[-2]
+            ct.cast(args[-1], ct.POINTER(abi.SmirnovInfo)).contents.algo_used = args[-2]
         return 0
 
-    lib = SimpleNamespace(
-        ozaki_metal_dgemm_fastmm=lambda *args: record("real", args),
-        ozaki_metal_zgemm_2m_fastmm=lambda *args: record("complex", args),
-    )
-    monkeypatch.setattr(metal, "metal_lib", lambda: lib)
-    monkeypatch.setattr(metal, "MetalContext", Context)
-    return lib, calls, lifecycle, Context
+    lib.ozaki_metal_dgemm_fastmm = lambda *args: record("real", args)
+    lib.ozaki_metal_zgemm_2m_fastmm = lambda *args: record("complex", args)
+    return lib, calls, lifecycle, lambda: context(123)
 
 
 def test_old_dylib_reports_missing_symbol_before_context_creation(mocked_library):
@@ -91,11 +76,13 @@ def test_old_dylib_reports_missing_symbol_before_context_creation(mocked_library
     del lib.ozaki_metal_zgemm_2m_fastmm
     a = np.eye(2)
     with pytest.raises(NotImplementedError, match="ozaki_metal_zgemm_2m_fastmm"):
-        fastmm.gemm_fastmm(a, a, alpha=1j)
+        linalg.gemm_fastmm(a, a, alpha=1j)
     assert calls == lifecycle == []
-    out = fastmm.gemm_fastmm(a, a)
+    out = linalg.gemm_fastmm(a, a)
     assert out.dtype == np.dtype(np.float64)
-    assert lifecycle == ["opened", "closed"]
+    assert lifecycle == ["create"]
+    linalg.close_default_context()
+    assert lifecycle == ["create", "close"]
     assert calls[0][0] == "real"
 
 
@@ -103,7 +90,7 @@ def test_old_dylib_reports_missing_symbol_before_context_creation(mocked_library
 def test_default_moduli_sent_to_native(mocked_library, name, dtype):
     _, calls, _, Context = mocked_library
     a = np.eye(2, dtype=dtype)
-    fastmm.gemm_fastmm(a, a, ctx=Context())
+    linalg.gemm_fastmm(a, a, ctx=Context())
     called, args = calls.pop()
     assert called == name
     assert args[12] == 0
@@ -122,8 +109,8 @@ def test_context_closed_during_array_conversion_never_dispatches(monkeypatch):
         ozaki_metal_destroy=destroyed.append,
         ozaki_metal_dgemm_fastmm=dispatch,
     )
-    monkeypatch.setattr(metal, "metal_lib", lambda: library)
-    ctx = metal.MetalContext()
+    monkeypatch.setattr(abi, "metal_lib", lambda: library)
+    ctx = linalg.MetalContext()
 
     class ClosesContext:
         def __array__(self, dtype=None, copy=None):
@@ -153,11 +140,12 @@ def test_complex_dispatch_includes_coefficients_and_c(mocked_library, complex_so
         opts = {"alpha": np.complex64(-0.125 + 0.25j)}
     elif complex_source == "beta":
         opts["beta"] = Complex64(0.25, -0.5)
-    result, info = fastmm.gemm_fastmm(a, b, ctx=Context(), algo=" WINOGRAD ", s=22, return_info=True, **opts)
+    ctx = Context()
+    result, info = linalg.gemm_fastmm(a, b, ctx=ctx, algo=" WINOGRAD ", s=22, return_info=True, **opts)
     assert result.dtype == np.dtype(np.complex128)
-    assert info["algo_used"] == fastmm.OZAKI_FASTMM_ALGO_WINOGRAD
+    assert info["algo_used"] == abi.OZAKI_FASTMM_ALGO_WINOGRAD
     assert info["algo_name"] == "winograd"
-    assert lifecycle == []
+    assert lifecycle == ["create"] and not ctx.closed
     name, args = calls[0]
     assert name == "complex"
     assert args[0:4] == (123, 2, 2, 2)
@@ -166,7 +154,7 @@ def test_complex_dispatch_includes_coefficients_and_c(mocked_library, complex_so
         assert (args[4].re, args[4].im) == (-0.125, 0.25)
     if complex_source == "beta":
         assert (args[9].re, args[9].im) == (0.25, -0.5)
-    assert args[12:14] == (22, fastmm.OZAKI_FASTMM_ALGO_WINOGRAD)
+    assert args[12:14] == (22, abi.OZAKI_FASTMM_ALGO_WINOGRAD)
 
 
 @pytest.mark.parametrize("bad", [
@@ -176,7 +164,7 @@ def test_complex_dispatch_includes_coefficients_and_c(mocked_library, complex_so
 def test_invalid_input_dtype_never_dispatches(mocked_library, bad):
     _, calls, _, _ = mocked_library
     with pytest.raises(TypeError, match="A must"):
-        fastmm.gemm_fastmm(bad, np.eye(2))
+        linalg.gemm_fastmm(bad, np.eye(2))
     assert calls == []
 
 
@@ -186,13 +174,14 @@ def test_invalid_input_dtype_never_dispatches(mocked_library, bad):
     ({"return_info": 1}, TypeError), ({"alpha": np.inf}, ValueError),
     ({"beta": complex(0.0, np.nan)}, ValueError), ({"s": 25}, ValueError),
     ({"s": 23, "alpha": 1j}, ValueError), ({"s": -1}, ValueError),
+    ({"algo": "wino_smirnov"}, ValueError), ({"algo": 3}, ValueError),
     ({"algo": "standard"}, ValueError), ({"algo": 4}, ValueError),
     ({"beta": 0.25}, ValueError),
 ])
 def test_invalid_options_never_dispatch(mocked_library, opts, error):
     _, calls, _, _ = mocked_library
     with pytest.raises(error):
-        fastmm.gemm_fastmm(np.eye(2), np.eye(2), **opts)
+        linalg.gemm_fastmm(np.eye(2), np.eye(2), **opts)
     assert calls == []
 
 
@@ -202,20 +191,20 @@ def test_original_alias_before_copy_and_shared_read_operands(mocked_library):
     c = storage[:, :4]
     before = storage.copy()
     with pytest.raises(RuntimeError, match="overlaps active input A"):
-        fastmm.gemm_fastmm(c[:, ::-1], np.eye(4), C=c)
+        linalg.gemm_fastmm(c[:, ::-1], np.eye(4), C=c)
     with pytest.raises(RuntimeError, match="overlaps active input B"):
-        fastmm.gemm_fastmm(np.eye(4), c[:, ::-1], C=c)
+        linalg.gemm_fastmm(np.eye(4), c[:, ::-1], C=c)
     np.testing.assert_array_equal(storage, before)
     assert calls == []
 
-    out = fastmm.gemm_fastmm(c, c, algo=np.int32(3), s=24)
+    out = linalg.gemm_fastmm(c, c, algo=np.int32(2), s=24)
     assert out.shape == (4, 4)
     name, args = calls.pop()
     assert name == "real"
-    assert (args[6], args[8], args[11], args[12], args[13]) == (6, 6, 4, 24, 3)
+    assert (args[6], args[8], args[11], args[12], args[13]) == (6, 6, 4, 24, 2)
     assert ct.cast(args[5], ct.c_void_p).value == ct.cast(args[7], ct.c_void_p).value
 
-    assert fastmm.gemm_fastmm(c, c, alpha=-0.0, C=c, s=0) is c
+    assert linalg.gemm_fastmm(c, c, alpha=-0.0, C=c, s=0) is c
     assert calls[0][1][12] == 0
     assert calls[0][1][5] is None and calls[0][1][7] is None
 
@@ -226,29 +215,15 @@ def test_output_validation_preserves_c(mocked_library):
     for bad in (np.ones((2, 2), dtype=np.float32), np.ones((3, 2)), np.ones((4, 4))[::2, ::2]):
         snapshot = bad.tobytes()
         with pytest.raises(ValueError, match="C "):
-            fastmm.gemm_fastmm(a, a, C=bad)
+            linalg.gemm_fastmm(a, a, C=bad)
         assert bad.tobytes() == snapshot
     readonly = np.zeros((2, 2))
     readonly.flags.writeable = False
     with pytest.raises(ValueError, match="writeable"):
-        fastmm.gemm_fastmm(a, a, C=readonly)
+        linalg.gemm_fastmm(a, a, C=readonly)
     with pytest.raises(ValueError, match="complex128"):
-        fastmm.gemm_fastmm(a, a, alpha=1j, C=np.zeros((2, 2)))
+        linalg.gemm_fastmm(a, a, alpha=1j, C=np.zeros((2, 2)))
     assert calls == []
-
-
-@pytest.fixture(scope="module")
-def metal_ctx():
-    try:
-        lib = metal.metal_lib()
-    except (FileNotFoundError, OSError) as exc:
-        pytest.skip(str(exc))
-    if not lib.ozaki_metal_is_available() or not all(hasattr(lib, name) for name in (
-        "ozaki_metal_dgemm_fastmm", "ozaki_metal_zgemm_2m_fastmm",
-    )):
-        pytest.skip("Metal with FastMM support is unavailable")
-    with metal.MetalContext() as ctx:
-        yield ctx
 
 
 def _bits(array):
@@ -256,14 +231,14 @@ def _bits(array):
 
 
 @pytest.mark.parametrize("moduli", [16, 18])
-def test_native_default_moduli_matches_explicit_bits(metal_ctx, moduli):
+def test_native_default_moduli_matches_explicit_bits(fastmm_ctx, moduli):
     rng = np.random.default_rng(953)
     a, b = rng.standard_normal((2, 35, 35))
     if moduli == 18:
         a = a + 1j * rng.standard_normal(a.shape)
         b = b + 1j * rng.standard_normal(b.shape)
-    default = metal_ctx.gemm_fastmm(a, b)
-    explicit = metal_ctx.gemm_fastmm(a, b, s=moduli)
+    default = fastmm_ctx.gemm_fastmm(a, b)
+    explicit = fastmm_ctx.gemm_fastmm(a, b, s=moduli)
     np.testing.assert_array_equal(_bits(default), _bits(explicit))
 
 
@@ -285,9 +260,9 @@ def _exact_entry(a, b, alpha, beta, c0, i, j):
                    float(ar * dot_i + ai * dot_r + br * ci + bi * cr))
 
 
-@pytest.mark.parametrize("algo", ["auto", "winograd", "smirnov", "wino_smirnov"])
+@pytest.mark.parametrize("algo", ["auto", "winograd", "smirnov"])
 @pytest.mark.parametrize("complex_problem", [False, True])
-def test_native_fastmm_matches_standard_bits(metal_ctx, algo, complex_problem):
+def test_native_fastmm_matches_standard_bits(fastmm_ctx, algo, complex_problem):
     rng = np.random.default_rng(121)
     m, k, n = 19, 23, 37
 
@@ -300,7 +275,7 @@ def test_native_fastmm_matches_standard_bits(metal_ctx, algo, complex_problem):
     a = np.asfortranarray(dyadic((m, k)))[:, ::-1]
     b_store = dyadic((k, n + 3))
     b = b_store[:, :n]
-    if algo in ("smirnov", "wino_smirnov"):
+    if algo == "smirnov":
         c_alloc = np.asfortranarray(dyadic((m + 5, n)))
         c, padding = c_alloc[:m, :], c_alloc[m:, :]
     else:
@@ -309,15 +284,15 @@ def test_native_fastmm_matches_standard_bits(metal_ctx, algo, complex_problem):
     pad_before = padding.copy()
     reference = np.array(c, order="C")
     alpha, beta = (-0.75 + 0.375j, 0.5 - 0.125j) if complex_problem else (-0.75, 0.5)
-    standard = metal_ctx.zgemm if complex_problem else metal_ctx.gemm
+    standard = fastmm_ctx.zgemm if complex_problem else fastmm_ctx.gemm
     opts = {"algo": "2m", "imbalance_delta_bits": 0} if complex_problem else {}
     sample = [(i, j, _exact_entry(a, b, alpha, beta, c[i, j], i, j))
               for i, j in ((0, 0), (m // 2, n // 2), (m - 1, n - 1))]
     standard(np.ascontiguousarray(a), b, alpha=alpha, beta=beta, C=reference, s=16, backend="metal", **opts)
-    out, info = metal_ctx.gemm_fastmm(a, b, algo=algo, s=16, alpha=alpha, beta=beta, C=c, return_info=True)
+    out, info = fastmm_ctx.gemm_fastmm(a, b, algo=algo, s=16, alpha=alpha, beta=beta, C=c, return_info=True)
     assert out is c
-    assert info["tensor_rank"] in (7, 40, 280)
-    assert info["algo_name"] in ("winograd", "smirnov", "wino_smirnov")
+    assert info["tensor_rank"] in (7, 40)
+    assert info["algo_name"] in ("winograd", "smirnov")
     for i, j, expected in sample:
         assert c[i, j] == expected
     np.testing.assert_array_equal(_bits(c), _bits(reference))
@@ -325,30 +300,30 @@ def test_native_fastmm_matches_standard_bits(metal_ctx, algo, complex_problem):
 
 
 @pytest.mark.parametrize("complex_problem", [False, True])
-def test_native_signed_zero_beta_ignores_fortran_c(metal_ctx, monkeypatch, complex_problem):
+def test_native_signed_zero_beta_ignores_fortran_c(fastmm_ctx, monkeypatch, complex_problem):
     dtype = np.complex128 if complex_problem else np.float64
     a = np.array([[1, 2], [3, 4], [5, 6]], dtype=dtype)
     b = np.array([[0, 1, 2], [2, 3, 4]], dtype=dtype)
     c = np.asfortranarray(np.full((3, 3), np.nan, dtype=dtype))
     beta = complex(-0.0, -0.0) if complex_problem else -0.0
-    original_array = fastmm.np.array
+    original_array = linalg.np.array
 
     def array_spy(source, *args, **kwargs):
         assert source is not c, "zero beta must not stage the initial C contents"
         return original_array(source, *args, **kwargs)
 
     with monkeypatch.context() as patch:
-        patch.setattr(fastmm.np, "array", array_spy)
-        assert fastmm.gemm_fastmm(a, b, ctx=metal_ctx, beta=beta, C=c) is c
+        patch.setattr(linalg.np, "array", array_spy)
+        assert linalg.gemm_fastmm(a, b, ctx=fastmm_ctx, beta=beta, C=c) is c
     expected = np.array([[4, 7, 10], [8, 15, 22], [12, 23, 34]], dtype=dtype)
     np.testing.assert_array_equal(_bits(c), _bits(expected))
-    out = fastmm.gemm_fastmm(a, b, ctx=metal_ctx, beta=beta)
+    out = linalg.gemm_fastmm(a, b, ctx=fastmm_ctx, beta=beta)
     np.testing.assert_array_equal(_bits(c), _bits(out))
 
 
 @pytest.mark.parametrize("complex_problem", [False, True])
 @pytest.mark.parametrize("where", ["A", "B", "C"])
-def test_native_nonfinite_errors_preserve_c(metal_ctx, complex_problem, where):
+def test_native_nonfinite_errors_preserve_c(fastmm_ctx, complex_problem, where):
     dtype = np.complex128 if complex_problem else np.float64
     a = np.ones((3, 3), dtype=dtype)
     b = a.copy()
@@ -356,5 +331,26 @@ def test_native_nonfinite_errors_preserve_c(metal_ctx, complex_problem, where):
     {"A": a, "B": b, "C": c}[where][0, 1] = np.nan if where != "B" else np.inf
     before = _bits(c).copy()
     with pytest.raises(RuntimeError, match=r"rc=-1"):
-        fastmm.gemm_fastmm(a, b, ctx=metal_ctx, C=c, beta=1.0)
+        linalg.gemm_fastmm(a, b, ctx=fastmm_ctx, C=c, beta=1.0)
     np.testing.assert_array_equal(_bits(c), before)
+
+
+@pytest.mark.parametrize("fast", [False, True])
+def test_complex_late_nonfinite_during_transpose(fastmm_ctx, fast):
+    """Concurrent A/C validation must finish before B residues can affect C."""
+    n = 1024
+    a = np.full((n, n), 1.0 + 0.25j)
+    b = np.full_like(a, -0.125 + 0.5j)
+    c = np.full_like(a, 3.0 - 4.0j)
+    for operand, invalid in ((a, np.nan), (c, np.inf), (b, -np.inf)):
+        saved = operand[-1, -1]
+        operand[-1, -1] = invalid
+        before = _bits(c).copy()
+        for _ in range(3):
+            with pytest.raises(RuntimeError, match=r"rc=-1"):
+                if fast:
+                    linalg.gemm_fastmm(a, b, C=c, beta=1.0, ctx=fastmm_ctx, s=18, algo="winograd")
+                else:
+                    fastmm_ctx.zgemm(a, b, C=c, beta=1.0, backend="metal", s=18, algo="2m")
+            np.testing.assert_array_equal(_bits(c), before)
+        operand[-1, -1] = saved

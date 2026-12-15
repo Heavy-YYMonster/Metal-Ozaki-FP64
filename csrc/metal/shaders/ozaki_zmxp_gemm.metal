@@ -33,8 +33,8 @@ using namespace mpp::tensor_ops;
 #endif
 
 /* ============================================================================
- * Phase 8 Metal 4 Complex Planar FP16 / BF16 / FP32 (+ Opt-In FP8 E4M3)
- * 3M/4M GEMM & Lower CHERK — Zero-Spill 1-Accumulator TGEM-Staged Engine
+ * Planar complex FP16 / BF16 / FP32 (+ Opt-In FP8 E4M3)
+ * 3M/4M GEMM and lower CHERK
  *
  * ZERO binary64 anywhere in this file. Compiled with MTLLanguageVersion4_0
  * (or 4_1 lazily for opt-in FP8 E4M3) and MTLMathModeSafe.
@@ -54,10 +54,6 @@ using namespace mpp::tensor_ops;
  *       plane 2: B_plus'  = 0.5 * (Br' + Bi')  (conj_b == 0)
  *             or B_minus' = 0.5 * (Br' - Bi')  (conj_b == 1, e.g. W^H)
  *     (or plane 3 when B aliases L21 in Cholesky RP update!)
- *   - Wave 2 Zero-Spill 1-Accumulator TGEM-Staged 3M/4M executes all 3 (or 4)
- *     matmul2d ops using ONLY ONE cooperative_tensor (64 regs/thread at 64x64x2sg,
- *     matching 30.6 TF real NAX occupancy!) + 16 KB XOR-swizzled threadgroup
- *     staging (0 barriers, 0 bank conflicts) with ONLY ONE RMW of Cr and Ci!
  * ============================================================================ */
 
 struct ozaki_zmxp_pack_params_t {
@@ -103,7 +99,7 @@ struct ozaki_zmxp_gemm_params_t {
 struct ozaki_zmxp_gpu_scale_t {
     uint32_t max_r_bits;
     uint32_t max_i_bits;
-    uint32_t bad_flag;
+    atomic_uint bad_flag;
     uint32_t use_3m;        /* Initialized to allow_3m (0 or 1); finalized by GPU */
     float    scale_r_down;
     float    scale_i_down;
@@ -116,25 +112,6 @@ struct ozaki_zmxp_finalize_params_t {
     int32_t is_fp32;        /* 1: FP32 (scale_down=1.0, shift=0, still checks imbal for 3M) */
     int32_t allow_3m;       /* 1 if upstream operand & options permit 3M, else 0 */
     int32_t pad0;
-};
-
-struct ozaki_zmxp_1acc_params_t {
-    int32_t M;
-    int32_t N;
-    int32_t M_pad;
-    int32_t N_pad;
-    int32_t K_pad;
-    int32_t c_ld;
-    int32_t c_row0;
-    int32_t c_col0;
-    int32_t a_row_off;
-    int32_t b_row_off;
-    int32_t swizzle_log2;
-    int32_t beta_r_mode;    /* -1: skip Cr, 0: beta=0, 1: beta=1 */
-    int32_t beta_i_mode;    /* -1: skip Ci, 0: beta=0, 1: beta=1 */
-    int32_t lower_only;     /* 0: general, 1: lower tri i>=j (Cr i>=j, Ci i>j, Ci[j,j]=0) */
-    float   alpha_r;
-    float   alpha_i;
 };
 
 struct ozaki_zmxp_laswp_params_t {
@@ -150,151 +127,9 @@ static_assert(sizeof(ozaki_zmxp_pack_params_t) == 40, "ozaki_zmxp_pack_params_t 
 static_assert(sizeof(ozaki_zmxp_gemm_params_t) == 96, "ozaki_zmxp_gemm_params_t size mismatch");
 static_assert(sizeof(ozaki_zmxp_gpu_scale_t) == 32, "ozaki_zmxp_gpu_scale_t size mismatch");
 static_assert(sizeof(ozaki_zmxp_finalize_params_t) == 16, "ozaki_zmxp_finalize_params_t size mismatch");
-static_assert(sizeof(ozaki_zmxp_1acc_params_t) == 64, "ozaki_zmxp_1acc_params_t size mismatch");
 static_assert(sizeof(ozaki_zmxp_laswp_params_t) == 24, "ozaki_zmxp_laswp_params_t size mismatch");
 
-/* ============================================================================
- * GPU SIMDgroup-per-Column Planar CLASWP (Cycle-Decomposed Row Permutations)
- * Each SIMDgroup owns one column; lanes execute disjoint cycles in parallel.
- * ============================================================================ */
-
-template <typename TC, bool UpdateDiag>
-inline void zmxp_laswp_col_sg_impl(
-    device TC *Cr,
-    device TC *Ci,
-    device const uint32_t *offsets,
-    device const uint32_t *rows,
-    constant ozaki_zmxp_laswp_params_t &p,
-    device float *diag_r,
-    device float *diag_i,
-    uint tgid,
-    uint sg_id,
-    uint sg_count,
-    uint lane,
-    uint sg_size)
-{
-    const uint col_idx = tgid * sg_count + sg_id;
-    if (col_idx >= p.column_count) return;
-    const uint column = (col_idx < p.first_col_count)
-        ? (p.first_col + col_idx)
-        : (p.second_col + (col_idx - p.first_col_count));
-    const size_t col_off = (size_t)column * (size_t)p.ld;
-    device TC *cr = Cr + col_off;
-    device TC *ci = Ci + col_off;
-    bool diag_hit = false;
-    for (uint c = lane; c < p.cycle_count; c += sg_size) {
-        const uint begin = offsets[c];
-        const uint end = offsets[c + 1u];
-        uint row = rows[begin];
-        if (UpdateDiag && row == column) diag_hit = true;
-        const TC sr = cr[row];
-        const TC si = ci[row];
-        for (uint i = begin + 1u; i < end; ++i) {
-            const uint next = rows[i];
-            if (UpdateDiag && next == column) diag_hit = true;
-            cr[row] = cr[next];
-            ci[row] = ci[next];
-            row = next;
-        }
-        cr[row] = sr;
-        ci[row] = si;
-    }
-    if (UpdateDiag && diag_hit) {
-        diag_r[column] = static_cast<float>(cr[column]);
-        diag_i[column] = static_cast<float>(ci[column]);
-    }
-}
-
-/* ============================================================================
- * Tile Swizzle & Compact Lower-Triangular Index Mapping
- * ============================================================================ */
-
-inline uint2 zmxp_swizzle_tile_xy(uint2 tgid_xy, int tiles_x, int tiles_y, int swizzle_log2) {
-    if (swizzle_log2 <= 0 || tiles_x <= 0 || tiles_y <= 0) {
-        return tgid_xy;
-    }
-    const uint sw = (uint)(swizzle_log2 > 4 ? 4 : swizzle_log2);
-    const uint group_x = 1u << sw;
-    const uint tx = (uint)tiles_x;
-    const uint ty = (uint)tiles_y;
-    const uint idx = tgid_xy.y * tx + tgid_xy.x;
-
-    const uint band_tiles = ty * group_x;
-    const uint band = idx / band_tiles;
-    const uint band_x0 = band << sw;
-    const uint in_band = idx - band * band_tiles;
-    const uint band_w = (tx - band_x0 < group_x) ? (tx - band_x0) : group_x;
-
-    const uint out_y = in_band / band_w;
-    const uint out_x = band_x0 + (in_band - out_y * band_w);
-    return uint2(out_x, out_y);
-}
-
-inline uint zmxp_tri_col_prefix(uint k, uint T) {
-    return k * T - ((k * (k - 1u)) >> 1);
-}
-
-/* Bijective compact triangular mapping on [0, T*(T+1)/2) -> (tile_x >= tile_y). */
-inline uint2 zmxp_swizzle_tri_xy(uint idx, int T_in, int swizzle_log2) {
-    const uint T = (uint)T_in;
-    uint out_x = 0u, out_y = 0u;
-    if (swizzle_log2 <= 0) {
-        uint y = (uint)floor((sqrt(fma(8.0f, float(idx), 1.0f)) - 1.0f) * 0.5f);
-        while (((y + 1u) * (y + 2u)) >> 1 <= idx) ++y;
-        while ((y * (y + 1u)) >> 1 > idx) --y;
-        out_y = y;
-        out_x = idx - ((y * (y + 1u)) >> 1);
-    } else {
-        const uint sw = (uint)(swizzle_log2 > 4 ? 4 : swizzle_log2);
-        const uint W = 1u << sw;
-        const float b_lin = float(2u * T + 1u);
-        const float disc = max(0.0f, fma(b_lin, b_lin, -8.0f * float(idx)));
-        uint k_est = (uint)max(0.0f, floor((b_lin - sqrt(disc)) * 0.5f));
-        if (k_est >= T) k_est = T - 1u;
-        uint band = k_est >> sw;
-        const uint max_band = (T - 1u) >> sw;
-        if (band > max_band) band = max_band;
-        while (band < max_band && zmxp_tri_col_prefix((band + 1u) << sw, T) <= idx) ++band;
-        while (band > 0u && zmxp_tri_col_prefix(band << sw, T) > idx) --band;
-
-        const uint x0 = band << sw;
-        const uint w_b = (T - x0 < W) ? (T - x0) : W;
-        const uint in_band = idx - zmxp_tri_col_prefix(x0, T);
-        const uint diag_cnt = (w_b * (w_b + 1u)) >> 1;
-        if (in_band < diag_cnt) {
-            uint ly = (uint)floor((sqrt(fma(8.0f, float(in_band), 1.0f)) - 1.0f) * 0.5f);
-            while (((ly + 1u) * (ly + 2u)) >> 1 <= in_band) ++ly;
-            while ((ly * (ly + 1u)) >> 1 > in_band) --ly;
-            const uint lx = in_band - ((ly * (ly + 1u)) >> 1);
-            out_x = x0 + lx;
-            out_y = x0 + ly;
-        } else {
-            const uint rem = in_band - diag_cnt;
-            const uint row_off = rem / w_b;
-            out_y = x0 + w_b + row_off;
-            out_x = x0 + (rem - row_off * w_b);
-        }
-    }
-    return uint2(out_y, out_x);
-}
-
-/* Map compact threadgroup position to lower-tri (tile_x, tile_y) for SM==SN,
- * SM==2*SN, or SN==2*SM with ZERO wasted threadgroups! */
-inline uint2 zmxp_map_herk_tile(uint2 tgid, int N_pad, int swizzle_log2) {
-    constexpr int SM = ZMXP_HERK_SM;
-    constexpr int SN = ZMXP_HERK_SN;
-    if (SM == SN) {
-        return zmxp_swizzle_tri_xy(tgid.x, N_pad / SM, swizzle_log2);
-    } else if (SM == 2 * SN) {
-        const uint2 sup = zmxp_swizzle_tri_xy(tgid.x, N_pad / SM, swizzle_log2);
-        return uint2(sup.x * 2u + tgid.y, sup.y);
-    } else if (SN == 2 * SM) {
-        const uint2 sup = zmxp_swizzle_tri_xy(tgid.x, N_pad / SN, swizzle_log2);
-        return uint2(sup.x, sup.y * 2u + tgid.y);
-    } else {
-        return zmxp_swizzle_tile_xy(tgid, N_pad / SN, N_pad / SM, swizzle_log2);
-    }
-}
+#include "ozaki_mxp_tiles.metal.h"
 
 /* ============================================================================
  * Fused Planar Pack / Transpose / 3M-Sum-Diff Kernels (FP32/FP16/BF16/FP8)
@@ -336,8 +171,20 @@ inline uchar zmxp_store_cast<uchar>(float v) {
     return zmxp_f32_to_fp8_e4m3(v);
 }
 
-inline uint zmxp_tg_swz(int i, int j, int SN) {
-    return (uint)j * (uint)SN + ((uint)i ^ ((uint)j & 31u));
+// Only the transposed Cholesky panel carries both sum and difference.
+template <bool Transpose, typename T>
+inline void zmxp_write_planes(device T *dst, size_t off, size_t plane,
+                               float vr, float vi, int mode) {
+    dst[off] = zmxp_store_cast<T>(vr);
+    dst[plane + off] = zmxp_store_cast<T>(vi);
+    if (mode == 1) {
+        dst[2u * plane + off] = zmxp_store_cast<T>(0.5f * (vr + vi));
+    } else if (Transpose && mode == 2) {
+        dst[2u * plane + off] = zmxp_store_cast<T>(0.5f * (vr + vi));
+        dst[3u * plane + off] = zmxp_store_cast<T>(0.5f * (vr - vi));
+    } else if (mode == 3) {
+        dst[2u * plane + off] = zmxp_store_cast<T>(0.5f * (vr - vi));
+    }
 }
 
 template <typename T, typename SrcT = float>
@@ -387,16 +234,7 @@ inline void zmxp_pack_col_trans_impl(
                 const float vr = sh_r[lr][tx];
                 const float vi = sh_i[lr][tx];
                 const size_t off = (size_t)r_out * (size_t)p.cols_pad + (size_t)c_out;
-                dst[off] = zmxp_store_cast<T>(vr);
-                dst[plane + off] = zmxp_store_cast<T>(vi);
-                if (mode == 1) {
-                    dst[2u * plane + off] = zmxp_store_cast<T>(0.5f * (vr + vi));
-                } else if (mode == 2) {
-                    dst[2u * plane + off] = zmxp_store_cast<T>(0.5f * (vr + vi));
-                    dst[3u * plane + off] = zmxp_store_cast<T>(0.5f * (vr - vi));
-                } else if (mode == 3) {
-                    dst[2u * plane + off] = zmxp_store_cast<T>(0.5f * (vr - vi));
-                }
+                zmxp_write_planes<true>(dst, off, plane, vr, vi, mode);
             }
         }
     }
@@ -428,13 +266,7 @@ inline void zmxp_pack_col_copy_impl(
     }
     const size_t plane = (size_t)p.rows_pad * (size_t)p.cols_pad;
     const size_t off = (size_t)j * (size_t)p.cols_pad + (size_t)p_idx;
-    dst[off] = zmxp_store_cast<T>(vr);
-    dst[plane + off] = zmxp_store_cast<T>(vi);
-    if (mode == 1) {
-        dst[2u * plane + off] = zmxp_store_cast<T>(0.5f * (vr + vi));
-    } else if (mode == 3) {
-        dst[2u * plane + off] = zmxp_store_cast<T>(0.5f * (vr - vi));
-    }
+    zmxp_write_planes<false>(dst, off, plane, vr, vi, mode);
 }
 
 template <typename SrcT>
@@ -493,229 +325,86 @@ inline void zmxp_panel_reduce_max_planar_impl(
     }
 }
 
-/* ============================================================================
- * Zero-TGEM Epilogue Helpers (Metal 4.0 + Metal 4.1 FP8 Address-Space Safe)
- * ============================================================================ */
 
-template <typename CType, typename CT>
-inline void zmxp_epilogue_gemm_plane_1(
-    thread const CT &c,
-    device CType *C_plane,
-    constant ozaki_zmxp_gemm_params_t &p,
-    int base_i, int base_j, int SN, int SM,
-    float alpha)
+// A 3M product writes both planes together. Each 4M plane instead has
+// one or two nonzero terms. Keep the coefficients in their original order.
+enum class ZmxpResult { Single, Pair, Sum };
+
+template <ZmxpResult Result, bool Full, MxpBeta Mode, typename CType, typename CT>
+inline void zmxp_store_tile(
+    thread const CT &first, thread const CT &second,
+    device CType *C1, device CType *C2, constant ozaki_zmxp_gemm_params_t &p,
+    int base_i, int base_j, int rows, float a1, float a2)
 {
-    const int bmode = p.beta_mode;
-    const float beta = p.beta;
-    const bool full_tile = (base_i + SN <= p.M) && (base_j + SM <= p.N);
-
-    if (full_tile && bmode == 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c.get_capacity(); ++e) {
-            if (c.is_valid_element(e)) {
-                auto idx = c.get_multidimensional_index(e);
-                const size_t pos =
-                    (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                    (size_t)(p.c_row0 + base_i + idx[0]);
-                C_plane[pos] = static_cast<CType>(fma(alpha, c[e], static_cast<float>(C_plane[pos])));
-            }
-        }
-    } else if (full_tile && bmode == 0) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c.get_capacity(); ++e) {
-            if (c.is_valid_element(e)) {
-                auto idx = c.get_multidimensional_index(e);
-                const size_t pos =
-                    (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                    (size_t)(p.c_row0 + base_i + idx[0]);
-                C_plane[pos] = static_cast<CType>(alpha * c[e]);
-            }
-        }
-    } else if (bmode == 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c.get_capacity(); ++e) {
-            if (c.is_valid_element(e)) {
-                auto idx = c.get_multidimensional_index(e);
-                const int i = base_i + idx[0];
-                const int j = base_j + idx[1];
-                if (i < p.M && j < p.N) {
-                    const size_t pos =
-                        (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    C_plane[pos] = static_cast<CType>(fma(alpha, c[e], static_cast<float>(C_plane[pos])));
-                }
-            }
-        }
-    } else if (bmode == 0) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c.get_capacity(); ++e) {
-            if (c.is_valid_element(e)) {
-                auto idx = c.get_multidimensional_index(e);
-                const int i = base_i + idx[0];
-                const int j = base_j + idx[1];
-                if (i < p.M && j < p.N) {
-                    const size_t pos =
-                        (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    C_plane[pos] = static_cast<CType>(alpha * c[e]);
-                }
-            }
-        }
-    } else {
-        #pragma unroll
-        for (uint16_t e = 0; e < c.get_capacity(); ++e) {
-            if (c.is_valid_element(e)) {
-                auto idx = c.get_multidimensional_index(e);
-                const int i = base_i + idx[0];
-                const int j = base_j + idx[1];
-                if (i < p.M && j < p.N) {
-                    const size_t pos =
-                        (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    C_plane[pos] = static_cast<CType>(fma(alpha, c[e], beta * static_cast<float>(C_plane[pos])));
+    #pragma unroll
+    for (uint16_t e = 0; e < first.get_capacity(); ++e) {
+        if (first.is_valid_element(e)) {
+            auto idx = first.get_multidimensional_index(e);
+            const int i = base_i + idx[0];
+            const int j = base_j + idx[1];
+            if (Full || (i < rows && j < p.N)) {
+                const size_t pos = (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
+                if constexpr (Result == ZmxpResult::Sum && !Full) {
+                    // A masked two-term sum starts with an FMA into +0 for
+                    // beta = 0. Multiplication alone can change the sign of zero.
+                    const float cur = p.beta_mode == 0 ? 0.0f : static_cast<float>(C1[pos]);
+                    const float base = p.beta_mode == 0 ? 0.0f : (p.beta_mode == 1 ? cur : p.beta * cur);
+                    C1[pos] = static_cast<CType>(fma(a2, second[e], fma(a1, first[e], base)));
+                } else {
+                    float value = mxp_update<Mode>(a1, first[e], C1, pos, p);
+                    if constexpr (Result == ZmxpResult::Sum) value = fma(a2, second[e], value);
+                    C1[pos] = static_cast<CType>(value);
+                    if constexpr (Result == ZmxpResult::Pair) {
+                        C2[pos] = static_cast<CType>(mxp_update<Mode>(a2, second[e], C2, pos, p));
+                    }
                 }
             }
         }
     }
 }
 
-template <typename CType, typename CT>
-inline void zmxp_epilogue_gemm_plane_2(
-    thread const CT &c1,
-    thread const CT &c2,
-    device CType *C_plane,
-    constant ozaki_zmxp_gemm_params_t &p,
-    int base_i, int base_j, int SN, int SM,
-    float a1, float a2)
+template <ZmxpResult Result, typename CType, typename CT>
+inline void zmxp_store_gemm(
+    thread const CT &first, thread const CT &second,
+    device CType *C1, device CType *C2, constant ozaki_zmxp_gemm_params_t &p,
+    int base_i, int base_j, float a1, float a2)
 {
     const int bmode = p.beta_mode;
-    const float beta = p.beta;
-    const bool full_tile = (base_i + SN <= p.M) && (base_j + SM <= p.N);
-
-    if (full_tile && bmode == 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-            if (c1.is_valid_element(e)) {
-                auto idx = c1.get_multidimensional_index(e);
-                const size_t pos =
-                    (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                    (size_t)(p.c_row0 + base_i + idx[0]);
-                C_plane[pos] = static_cast<CType>(fma(a2, c2[e], fma(a1, c1[e], static_cast<float>(C_plane[pos]))));
-            }
-        }
-    } else if (full_tile && bmode == 0) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-            if (c1.is_valid_element(e)) {
-                auto idx = c1.get_multidimensional_index(e);
-                const size_t pos =
-                    (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                    (size_t)(p.c_row0 + base_i + idx[0]);
-                C_plane[pos] = static_cast<CType>(fma(a2, c2[e], a1 * c1[e]));
-            }
-        }
+    const bool full = base_i + ZMXP_GEMM_SN <= p.M && base_j + ZMXP_GEMM_SM <= p.N;
+    if (full && bmode == 1) {
+        zmxp_store_tile<Result, true, MxpBeta::Add>(
+            first, second, C1, C2, p, base_i, base_j, p.M, a1, a2);
+    } else if (full && bmode == 0) {
+        zmxp_store_tile<Result, true, MxpBeta::Overwrite>(
+            first, second, C1, C2, p, base_i, base_j, p.M, a1, a2);
+    } else if constexpr (Result == ZmxpResult::Sum) {
+        zmxp_store_tile<Result, false, MxpBeta::Dynamic>(
+            first, second, C1, C2, p, base_i, base_j, p.M, a1, a2);
+    } else if (bmode == 1) {
+        zmxp_store_tile<Result, false, MxpBeta::Add>(
+            first, second, C1, C2, p, base_i, base_j, p.M, a1, a2);
+    } else if (bmode == 0) {
+        zmxp_store_tile<Result, false, MxpBeta::Overwrite>(
+            first, second, C1, C2, p, base_i, base_j, p.M, a1, a2);
     } else {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-            if (c1.is_valid_element(e)) {
-                auto idx = c1.get_multidimensional_index(e);
-                const int i = base_i + idx[0];
-                const int j = base_j + idx[1];
-                if (i < p.M && j < p.N) {
-                    const size_t pos =
-                        (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    const float cur = (bmode == 0) ? 0.0f : static_cast<float>(C_plane[pos]);
-                    const float base = (bmode == 0) ? 0.0f : ((bmode == 1) ? cur : (beta * cur));
-                    C_plane[pos] = static_cast<CType>(fma(a2, c2[e], fma(a1, c1[e], base)));
-                }
-            }
-        }
+        zmxp_store_tile<Result, false, MxpBeta::Scale>(
+            first, second, C1, C2, p, base_i, base_j, p.M, a1, a2);
     }
 }
 
-/* ============================================================================
- * Zero-TGEM 2-Accumulator 3M Karatsuba Complex GEMM (A*B & A*B^H)
- * Full NAX occupancy on Apple10 (0 B threadgroup memory, 0 TGEM stalls!).
- * ============================================================================ */
-
+// With both coefficients zero the accumulator has a layout, but no values.
 template <typename CType, typename CT>
-inline void zmxp_epilogue_gemm_pair(
-    thread const CT &c_re,
-    thread const CT &c_im,
-    device CType *Cr,
-    device CType *Ci,
-    constant ozaki_zmxp_gemm_params_t &p,
-    int base_i, int base_j, int SN, int SM,
-    float alpha_r, float alpha_i)
-{
-    const int bmode = p.beta_mode;
-    const float beta = p.beta;
-    const bool full_tile = (base_i + SN <= p.M) && (base_j + SM <= p.N);
-
-    if (full_tile && bmode == 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c_re.get_capacity(); ++e) {
-            if (c_re.is_valid_element(e)) {
-                auto idx = c_re.get_multidimensional_index(e);
-                const size_t pos =
-                    (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                    (size_t)(p.c_row0 + base_i + idx[0]);
-                Cr[pos] = static_cast<CType>(fma(alpha_r, c_re[e], static_cast<float>(Cr[pos])));
-                Ci[pos] = static_cast<CType>(fma(alpha_i, c_im[e], static_cast<float>(Ci[pos])));
-            }
-        }
-    } else if (full_tile && bmode == 0) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c_re.get_capacity(); ++e) {
-            if (c_re.is_valid_element(e)) {
-                auto idx = c_re.get_multidimensional_index(e);
-                const size_t pos =
-                    (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                    (size_t)(p.c_row0 + base_i + idx[0]);
-                Cr[pos] = static_cast<CType>(alpha_r * c_re[e]);
-                Ci[pos] = static_cast<CType>(alpha_i * c_im[e]);
-            }
-        }
-    } else if (bmode == 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c_re.get_capacity(); ++e) {
-            if (c_re.is_valid_element(e)) {
-                auto idx = c_re.get_multidimensional_index(e);
-                const int i = base_i + idx[0];
-                const int j = base_j + idx[1];
-                if (i < p.M && j < p.N) {
-                    const size_t pos =
-                        (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    Cr[pos] = static_cast<CType>(fma(alpha_r, c_re[e], static_cast<float>(Cr[pos])));
-                    Ci[pos] = static_cast<CType>(fma(alpha_i, c_im[e], static_cast<float>(Ci[pos])));
-                }
-            }
-        }
-    } else if (bmode == 0) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c_re.get_capacity(); ++e) {
-            if (c_re.is_valid_element(e)) {
-                auto idx = c_re.get_multidimensional_index(e);
-                const int i = base_i + idx[0];
-                const int j = base_j + idx[1];
-                if (i < p.M && j < p.N) {
-                    const size_t pos =
-                        (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    Cr[pos] = static_cast<CType>(alpha_r * c_re[e]);
-                    Ci[pos] = static_cast<CType>(alpha_i * c_im[e]);
-                }
-            }
-        }
-    } else {
-        #pragma unroll
-        for (uint16_t e = 0; e < c_re.get_capacity(); ++e) {
-            if (c_re.is_valid_element(e)) {
-                auto idx = c_re.get_multidimensional_index(e);
-                const int i = base_i + idx[0];
-                const int j = base_j + idx[1];
-                if (i < p.M && j < p.N) {
-                    const size_t pos =
-                        (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    Cr[pos] = static_cast<CType>(fma(alpha_r, c_re[e], beta * static_cast<float>(Cr[pos])));
-                    Ci[pos] = static_cast<CType>(fma(alpha_i, c_im[e], beta * static_cast<float>(Ci[pos])));
-                }
+inline void zmxp_scale_plane(thread const CT &layout, device CType *C,
+                             constant ozaki_zmxp_gemm_params_t &p, int base_i, int base_j) {
+    #pragma unroll
+    for (uint16_t e = 0; e < layout.get_capacity(); ++e) {
+        if (layout.is_valid_element(e)) {
+            auto idx = layout.get_multidimensional_index(e);
+            const int i = base_i + idx[0];
+            const int j = base_j + idx[1];
+            if (i < p.M && j < p.N) {
+                const size_t pos = (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
+                C[pos] = static_cast<CType>(p.beta_mode == 0 ? 0.0f : p.beta * static_cast<float>(C[pos]));
             }
         }
     }
@@ -738,31 +427,11 @@ inline void zmxp_epilogue_cherk_pair(
     const bool full_tile = (base_i + SN <= p.N) && (base_j + SM <= p.N);
 
     if (strict_lower && full_tile && bmode == 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c_re.get_capacity(); ++e) {
-            if (c_re.is_valid_element(e)) {
-                auto idx = c_re.get_multidimensional_index(e);
-                const size_t pos =
-                    (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                    (size_t)(p.c_row0 + base_i + idx[0]);
-                Cr[pos] = static_cast<CType>(fma(aR, c_re[e], static_cast<float>(Cr[pos])));
-                Ci[pos] = static_cast<CType>(fma(aI, c_im[e], static_cast<float>(Ci[pos])));
-            }
-        }
+        zmxp_store_tile<ZmxpResult::Pair, true, MxpBeta::Add>(
+            c_re, c_im, Cr, Ci, p, base_i, base_j, p.N, aR, aI);
     } else if (strict_lower && bmode == 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c_re.get_capacity(); ++e) {
-            if (c_re.is_valid_element(e)) {
-                auto idx = c_re.get_multidimensional_index(e);
-                const int i = base_i + idx[0];
-                const int j = base_j + idx[1];
-                if (i < p.N && j < p.N) {
-                    const size_t pos = (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    Cr[pos] = static_cast<CType>(fma(aR, c_re[e], static_cast<float>(Cr[pos])));
-                    Ci[pos] = static_cast<CType>(fma(aI, c_im[e], static_cast<float>(Ci[pos])));
-                }
-            }
-        }
+        zmxp_store_tile<ZmxpResult::Pair, false, MxpBeta::Add>(
+            c_re, c_im, Cr, Ci, p, base_i, base_j, p.N, aR, aI);
     } else {
         #pragma unroll
         for (uint16_t e = 0; e < c_re.get_capacity(); ++e) {
@@ -801,6 +470,7 @@ inline void zmxp_epilogue_cherk_pair(
     }
 }
 
+// Karatsuba 3M and imbalance-safe 4M. Each keeps two accumulators live.
 template <typename TensorT, typename PtrT = TensorT, typename CType = float>
 inline void zmxp_gemm_3m_impl(
     device PtrT *A_pack,
@@ -818,21 +488,20 @@ inline void zmxp_gemm_3m_impl(
 
     const int tiles_x = p.M_pad / SN;
     const int tiles_y = p.N_pad / SM;
-    const uint2 tile = zmxp_swizzle_tile_xy(tgid, tiles_x, tiles_y, p.swizzle_log2);
+    const uint2 tile = mxp_swizzle_tile_xy(tgid, tiles_x, tiles_y, p.swizzle_log2);
 
     const size_t a_plane = (size_t)p.a_plane_rows * (size_t)p.K_pad;
     const size_t b_plane = (size_t)p.b_plane_rows * (size_t)p.K_pad;
     const size_t a_off = (size_t)p.a_row_off * (size_t)p.K_pad;
     const size_t b_off = (size_t)p.b_row_off * (size_t)p.K_pad;
 
-    auto Ar_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(A_pack + a_off, dextents<int32_t, 2>(p.K_pad, p.M_pad));
-    auto Ai_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(A_pack + a_plane + a_off, dextents<int32_t, 2>(p.K_pad, p.M_pad));
-    auto Ap_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(A_pack + 2u * a_plane + a_off, dextents<int32_t, 2>(p.K_pad, p.M_pad));
+    auto Ar_t = mxp_panel<TensorT>(A_pack + a_off, p.K_pad, p.M_pad);
+    auto Ai_t = mxp_panel<TensorT>(A_pack + a_plane + a_off, p.K_pad, p.M_pad);
+    auto Ap_t = mxp_panel<TensorT>(A_pack + 2u * a_plane + a_off, p.K_pad, p.M_pad);
 
-    auto Br_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(B_pack + b_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
-    auto Bi_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(B_pack + b_plane + b_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
-    auto Bx_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(
-        B_pack + (size_t)p.b_aux_plane * b_plane + b_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
+    auto Br_t = mxp_panel<TensorT>(B_pack + b_off, p.K_pad, p.N_pad);
+    auto Bi_t = mxp_panel<TensorT>(B_pack + b_plane + b_off, p.K_pad, p.N_pad);
+    auto Bx_t = mxp_panel<TensorT>(B_pack + (size_t)p.b_aux_plane * b_plane + b_off, p.K_pad, p.N_pad);
 
     constexpr auto desc_mul = matmul2d_descriptor(
         SM, SN, static_cast<int>(dynamic_extent),
@@ -856,10 +525,7 @@ inline void zmxp_gemm_3m_impl(
     auto c1 = op_mac.get_destination_cooperative_tensor<decltype(sBr), decltype(sAr), float>();
     auto c2 = op_mac.get_destination_cooperative_tensor<decltype(sBr), decltype(sAr), float>();
 
-    #pragma unroll
-    for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-        if (c1.is_valid_element(e)) c1[e] = 0.0f;
-    }
+    mxp_clear(c1);
     op_mul.run(sBr, sAr, c1); /* c1 = P1 = Ar*Br */
 
     #pragma unroll
@@ -880,8 +546,8 @@ inline void zmxp_gemm_3m_impl(
             }
         }
         op_mac.run(sBx, sAp, c2);
-        zmxp_epilogue_gemm_pair<CType>(
-            c1, c2, Cr, Ci, p, tx_off, ty_off, SN, SM, alpha_s, 4.0f * alpha_s);
+        zmxp_store_gemm<ZmxpResult::Pair, CType>(
+            c1, c2, Cr, Ci, p, tx_off, ty_off, alpha_s, 4.0f * alpha_s);
     } else {
         /* A * B^H: Re = P1 + P2 = c2; Im = 4*(P3' + 0.25*(P2 - P1)) */
         #pragma unroll
@@ -893,14 +559,10 @@ inline void zmxp_gemm_3m_impl(
             }
         }
         op_mac.run(sBx, sAp, c1);
-        zmxp_epilogue_gemm_pair<CType>(
-            c2, c1, Cr, Ci, p, tx_off, ty_off, SN, SM, alpha_s, 4.0f * alpha_s);
+        zmxp_store_gemm<ZmxpResult::Pair, CType>(
+            c2, c1, Cr, Ci, p, tx_off, ty_off, alpha_s, 4.0f * alpha_s);
     }
 }
-
-/* ============================================================================
- * Zero-TGEM 2-Accumulator 4M Complex GEMM (Imbalance-Safe, 0 B TGEM!)
- * ============================================================================ */
 
 template <typename TensorT, typename PtrT = TensorT, typename CType = float>
 inline void zmxp_gemm_4m_impl(
@@ -919,17 +581,17 @@ inline void zmxp_gemm_4m_impl(
 
     const int tiles_x = p.M_pad / SN;
     const int tiles_y = p.N_pad / SM;
-    const uint2 tile = zmxp_swizzle_tile_xy(tgid, tiles_x, tiles_y, p.swizzle_log2);
+    const uint2 tile = mxp_swizzle_tile_xy(tgid, tiles_x, tiles_y, p.swizzle_log2);
 
     const size_t a_plane = (size_t)p.a_plane_rows * (size_t)p.K_pad;
     const size_t b_plane = (size_t)p.b_plane_rows * (size_t)p.K_pad;
     const size_t a_off = (size_t)p.a_row_off * (size_t)p.K_pad;
     const size_t b_off = (size_t)p.b_row_off * (size_t)p.K_pad;
 
-    auto Ar_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(A_pack + a_off, dextents<int32_t, 2>(p.K_pad, p.M_pad));
-    auto Ai_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(A_pack + a_plane + a_off, dextents<int32_t, 2>(p.K_pad, p.M_pad));
-    auto Br_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(B_pack + b_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
-    auto Bi_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(B_pack + b_plane + b_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
+    auto Ar_t = mxp_panel<TensorT>(A_pack + a_off, p.K_pad, p.M_pad);
+    auto Ai_t = mxp_panel<TensorT>(A_pack + a_plane + a_off, p.K_pad, p.M_pad);
+    auto Br_t = mxp_panel<TensorT>(B_pack + b_off, p.K_pad, p.N_pad);
+    auto Bi_t = mxp_panel<TensorT>(B_pack + b_plane + b_off, p.K_pad, p.N_pad);
 
     constexpr auto desc_mul = matmul2d_descriptor(
         SM, SN, static_cast<int>(dynamic_extent),
@@ -947,86 +609,57 @@ inline void zmxp_gemm_4m_impl(
     auto c1 = op_mul.get_destination_cooperative_tensor<decltype(sBr), decltype(sAr), float>();
     auto c2 = op_mul.get_destination_cooperative_tensor<decltype(sBr), decltype(sAr), float>();
     const int bmode = p.beta_mode;
-    const float beta = p.beta;
 
     /* Real plane: Cr = beta*Cr + a_rr*(Ar*Br) + a_ii*(Ai*Bi) */
     const bool hrr = (a_rr != 0.0f);
     const bool hii = (a_ii != 0.0f);
     if (hrr && hii) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = 0.0f; }
+        mxp_clear(c1);
         op_mul.run(sBr, sAr, c1);
-        #pragma unroll
-        for (uint16_t e = 0; e < c2.get_capacity(); ++e) { if (c2.is_valid_element(e)) c2[e] = 0.0f; }
+        mxp_clear(c2);
         op_mul.run(sBi, sAi, c2);
-        zmxp_epilogue_gemm_plane_2<CType>(c1, c2, Cr, p, tx_off, ty_off, SN, SM, a_rr, a_ii);
+        zmxp_store_gemm<ZmxpResult::Sum, CType>(
+            c1, c2, Cr, nullptr, p, tx_off, ty_off, a_rr, a_ii);
     } else if (hrr) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = 0.0f; }
+        mxp_clear(c1);
         op_mul.run(sBr, sAr, c1);
-        zmxp_epilogue_gemm_plane_1<CType>(c1, Cr, p, tx_off, ty_off, SN, SM, a_rr);
+        zmxp_store_gemm<ZmxpResult::Single, CType>(
+            c1, c1, Cr, nullptr, p, tx_off, ty_off, a_rr, 0.0f);
     } else if (hii) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = 0.0f; }
+        mxp_clear(c1);
         op_mul.run(sBi, sAi, c1);
-        zmxp_epilogue_gemm_plane_1<CType>(c1, Cr, p, tx_off, ty_off, SN, SM, a_ii);
+        zmxp_store_gemm<ZmxpResult::Single, CType>(
+            c1, c1, Cr, nullptr, p, tx_off, ty_off, a_ii, 0.0f);
     } else if (bmode != 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-            if (c1.is_valid_element(e)) {
-                auto idx = c1.get_multidimensional_index(e);
-                const int i = tx_off + idx[0];
-                const int j = ty_off + idx[1];
-                if (i < p.M && j < p.N) {
-                    const size_t pos = (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    Cr[pos] = static_cast<CType>((bmode == 0) ? 0.0f : (beta * static_cast<float>(Cr[pos])));
-                }
-            }
-        }
+        zmxp_scale_plane(c1, Cr, p, tx_off, ty_off);
     }
 
     /* Imag plane: Ci = beta*Ci + a_ri*(Ar*Bi) + a_ir*(Ai*Br) */
     const bool hri = (a_ri != 0.0f);
     const bool hir = (a_ir != 0.0f);
     if (hri && hir) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = 0.0f; }
+        mxp_clear(c1);
         op_mul.run(sBi, sAr, c1);
-        #pragma unroll
-        for (uint16_t e = 0; e < c2.get_capacity(); ++e) { if (c2.is_valid_element(e)) c2[e] = 0.0f; }
+        mxp_clear(c2);
         op_mul.run(sBr, sAi, c2);
-        zmxp_epilogue_gemm_plane_2<CType>(c1, c2, Ci, p, tx_off, ty_off, SN, SM, a_ri, a_ir);
+        zmxp_store_gemm<ZmxpResult::Sum, CType>(
+            c1, c2, Ci, nullptr, p, tx_off, ty_off, a_ri, a_ir);
     } else if (hri) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = 0.0f; }
+        mxp_clear(c1);
         op_mul.run(sBi, sAr, c1);
-        zmxp_epilogue_gemm_plane_1<CType>(c1, Ci, p, tx_off, ty_off, SN, SM, a_ri);
+        zmxp_store_gemm<ZmxpResult::Single, CType>(
+            c1, c1, Ci, nullptr, p, tx_off, ty_off, a_ri, 0.0f);
     } else if (hir) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = 0.0f; }
+        mxp_clear(c1);
         op_mul.run(sBr, sAi, c1);
-        zmxp_epilogue_gemm_plane_1<CType>(c1, Ci, p, tx_off, ty_off, SN, SM, a_ir);
+        zmxp_store_gemm<ZmxpResult::Single, CType>(
+            c1, c1, Ci, nullptr, p, tx_off, ty_off, a_ir, 0.0f);
     } else if (bmode != 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-            if (c1.is_valid_element(e)) {
-                auto idx = c1.get_multidimensional_index(e);
-                const int i = tx_off + idx[0];
-                const int j = ty_off + idx[1];
-                if (i < p.M && j < p.N) {
-                    const size_t pos = (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    Ci[pos] = static_cast<CType>((bmode == 0) ? 0.0f : (beta * static_cast<float>(Ci[pos])));
-                }
-            }
-        }
+        zmxp_scale_plane(c1, Ci, p, tx_off, ty_off);
     }
 }
 
-/* ============================================================================
- * Zero-TGEM 2-Accumulator Lower-Triangular Complex HPD CHERK (0 B TGEM!)
- * Strict upper triangle (i < j) NEVER read or written; Im(diag) forced to 0.0f.
- * ============================================================================ */
-
+// Rank updates only write the lower triangle. The imaginary diagonal is +0.
 template <typename TensorT, typename PtrT = TensorT, typename CType = float, bool UseDiagF32 = false>
 inline void zmxp_cherk_lower_3m_impl(
     device PtrT *L_pack,
@@ -1042,7 +675,7 @@ inline void zmxp_cherk_lower_3m_impl(
     constexpr int SM = ZMXP_HERK_SM;
     constexpr int SN = ZMXP_HERK_SN;
 
-    const uint2 tile = zmxp_map_herk_tile(tgid, p.N_pad, p.swizzle_log2);
+    const uint2 tile = mxp_rankk_tile<SM, SN>(tgid, p.N_pad, p.N_pad, p.swizzle_log2);
     const int base_i = (int)(tile.x * SN);
     const int base_j = (int)(tile.y * SM);
     if (base_i + SN <= base_j) return;
@@ -1050,10 +683,10 @@ inline void zmxp_cherk_lower_3m_impl(
     const size_t l_plane = (size_t)p.a_plane_rows * (size_t)p.K_pad;
     const size_t l_off = (size_t)p.a_row_off * (size_t)p.K_pad;
 
-    auto Lr_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(L_pack + l_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
-    auto Li_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(L_pack + l_plane + l_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
-    auto Lp_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(L_pack + 2u * l_plane + l_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
-    auto Lm_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(L_pack + 3u * l_plane + l_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
+    auto Lr_t = mxp_panel<TensorT>(L_pack + l_off, p.K_pad, p.N_pad);
+    auto Li_t = mxp_panel<TensorT>(L_pack + l_plane + l_off, p.K_pad, p.N_pad);
+    auto Lp_t = mxp_panel<TensorT>(L_pack + 2u * l_plane + l_off, p.K_pad, p.N_pad);
+    auto Lm_t = mxp_panel<TensorT>(L_pack + 3u * l_plane + l_off, p.K_pad, p.N_pad);
 
     constexpr auto desc_mul = matmul2d_descriptor(
         SM, SN, static_cast<int>(dynamic_extent),
@@ -1075,8 +708,7 @@ inline void zmxp_cherk_lower_3m_impl(
     auto c2 = op_mac.get_destination_cooperative_tensor<decltype(sLr_y), decltype(sLr_x), float>();
 
     /* Pass 1: c1 = P1 = Lr_x * Lr_y^T */
-    #pragma unroll
-    for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = 0.0f; }
+    mxp_clear(c1);
     op_mul.run(sLr_y, sLr_x, c1);
 
     /* Pass 2: c2 = P1 + P2 = Lr_x * Lr_y^T + Li_x * Li_y^T = Re(L * L^H) */
@@ -1097,6 +729,54 @@ inline void zmxp_cherk_lower_3m_impl(
         c2, c1, Cr, Ci, diag_r, p, base_i, base_j, SN, SM, alpha_s, 4.0f * alpha_s);
 }
 
+// 4M real HERK update. Terms is fixed by the nonzero coefficients.
+// Do not read an inactive accumulator, C for beta = 0, or the strict upper
+// triangle. Keep the real diagonal at FP32 precision in resident mode.
+template <int Terms, bool UseDiagF32, typename CType, typename CT>
+inline void zmxp_store_herk_real(
+    thread const CT &c1, thread const CT &c2, device CType *Cr, device float *diag_r,
+    constant ozaki_zmxp_gemm_params_t &p, int base_i, int base_j,
+    bool full_lower, float a1, float a2)
+{
+    const int bmode = p.beta_mode;
+    if (Terms != 0 && full_lower && bmode == 1) {
+        #pragma unroll
+        for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
+            if (c1.is_valid_element(e)) {
+                auto idx = c1.get_multidimensional_index(e);
+                const size_t pos = (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
+                                   (size_t)(p.c_row0 + base_i + idx[0]);
+                float value = fma(a1, c1[e], static_cast<float>(Cr[pos]));
+                if constexpr (Terms == 2) value = fma(a2, c2[e], value);
+                Cr[pos] = static_cast<CType>(value);
+            }
+        }
+    } else {
+        #pragma unroll
+        for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
+            if (c1.is_valid_element(e)) {
+                auto idx = c1.get_multidimensional_index(e);
+                const int i = base_i + idx[0];
+                const int j = base_j + idx[1];
+                if (i >= j && i < p.N && j < p.N) {
+                    const int gi = p.c_row0 + i;
+                    const size_t pos = (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)gi;
+                    const bool diagonal = UseDiagF32 && i == j;
+                    float value = 0.0f;
+                    if (bmode != 0) {
+                        const float cur = diagonal ? diag_r[gi] : static_cast<float>(Cr[pos]);
+                        value = bmode == 1 ? cur : p.beta * cur;
+                    }
+                    if constexpr (Terms >= 1) value = fma(a1, c1[e], value);
+                    if constexpr (Terms == 2) value = fma(a2, c2[e], value);
+                    if (diagonal) diag_r[gi] = value;
+                    Cr[pos] = static_cast<CType>(value);
+                }
+            }
+        }
+    }
+}
+
 template <typename TensorT, typename PtrT = TensorT, typename CType = float, bool UseDiagF32 = false>
 inline void zmxp_cherk_lower_4m_impl(
     device PtrT *L_pack,
@@ -1112,7 +792,7 @@ inline void zmxp_cherk_lower_4m_impl(
     constexpr int SM = ZMXP_HERK_SM;
     constexpr int SN = ZMXP_HERK_SN;
 
-    const uint2 tile = zmxp_map_herk_tile(tgid, p.N_pad, p.swizzle_log2);
+    const uint2 tile = mxp_rankk_tile<SM, SN>(tgid, p.N_pad, p.N_pad, p.swizzle_log2);
     const int base_i = (int)(tile.x * SN);
     const int base_j = (int)(tile.y * SM);
     if (base_i + SN <= base_j) return;
@@ -1120,8 +800,8 @@ inline void zmxp_cherk_lower_4m_impl(
     const size_t l_plane = (size_t)p.a_plane_rows * (size_t)p.K_pad;
     const size_t l_off = (size_t)p.a_row_off * (size_t)p.K_pad;
 
-    auto Lr_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(L_pack + l_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
-    auto Li_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(L_pack + l_plane + l_off, dextents<int32_t, 2>(p.K_pad, p.N_pad));
+    auto Lr_t = mxp_panel<TensorT>(L_pack + l_off, p.K_pad, p.N_pad);
+    auto Li_t = mxp_panel<TensorT>(L_pack + l_plane + l_off, p.K_pad, p.N_pad);
 
     constexpr auto desc_mul = matmul2d_descriptor(
         SM, SN, static_cast<int>(dynamic_extent),
@@ -1149,146 +829,35 @@ inline void zmxp_cherk_lower_4m_impl(
     const bool hrr = (a_rr != 0.0f);
     const bool hii = (a_ii != 0.0f);
     if (hrr && hii) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = 0.0f; }
+        mxp_clear(c1);
         op_mul.run(sLr_y, sLr_x, c1);
-        #pragma unroll
-        for (uint16_t e = 0; e < c2.get_capacity(); ++e) { if (c2.is_valid_element(e)) c2[e] = 0.0f; }
+        mxp_clear(c2);
         op_mul.run(sLi_y, sLi_x, c2);
-        if (strict_lower && full_tile && bmode == 1) {
-            #pragma unroll
-            for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-                if (c1.is_valid_element(e)) {
-                    auto idx = c1.get_multidimensional_index(e);
-                    const size_t pos =
-                        (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                        (size_t)(p.c_row0 + base_i + idx[0]);
-                    Cr[pos] = static_cast<CType>(fma(a_ii, c2[e], fma(a_rr, c1[e], static_cast<float>(Cr[pos]))));
-                }
-            }
-        } else {
-            #pragma unroll
-            for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-                if (c1.is_valid_element(e)) {
-                    auto idx = c1.get_multidimensional_index(e);
-                    const int i = base_i + idx[0];
-                    const int j = base_j + idx[1];
-                    if (i >= j && i < p.N && j < p.N) {
-                        const size_t pos = (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                        if constexpr (UseDiagF32) {
-                            if (i == j) {
-                                const int gi = p.c_row0 + i;
-                                const float base = (bmode == 0) ? 0.0f : ((bmode == 1) ? diag_r[gi] : (beta * diag_r[gi]));
-                                const float d1 = fma(a_ii, c2[e], fma(a_rr, c1[e], base));
-                                diag_r[gi] = d1;
-                                Cr[pos] = static_cast<CType>(d1);
-                            } else {
-                                const float cur = (bmode == 0) ? 0.0f : static_cast<float>(Cr[pos]);
-                                const float base = (bmode == 0) ? 0.0f : ((bmode == 1) ? cur : (beta * cur));
-                                Cr[pos] = static_cast<CType>(fma(a_ii, c2[e], fma(a_rr, c1[e], base)));
-                            }
-                        } else {
-                            const float cur = (bmode == 0) ? 0.0f : static_cast<float>(Cr[pos]);
-                            const float base = (bmode == 0) ? 0.0f : ((bmode == 1) ? cur : (beta * cur));
-                            Cr[pos] = static_cast<CType>(fma(a_ii, c2[e], fma(a_rr, c1[e], base)));
-                        }
-                    }
-                }
-            }
-        }
+        zmxp_store_herk_real<2, UseDiagF32>(
+            c1, c2, Cr, diag_r, p, base_i, base_j, strict_lower && full_tile, a_rr, a_ii);
     } else if (hrr || hii) {
         const float a1 = hrr ? a_rr : a_ii;
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = 0.0f; }
+        mxp_clear(c1);
         if (hrr) op_mul.run(sLr_y, sLr_x, c1);
         else     op_mul.run(sLi_y, sLi_x, c1);
-        if (strict_lower && full_tile && bmode == 1) {
-            #pragma unroll
-            for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-                if (c1.is_valid_element(e)) {
-                    auto idx = c1.get_multidimensional_index(e);
-                    const size_t pos =
-                        (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                        (size_t)(p.c_row0 + base_i + idx[0]);
-                    Cr[pos] = static_cast<CType>(fma(a1, c1[e], static_cast<float>(Cr[pos])));
-                }
-            }
-        } else {
-            #pragma unroll
-            for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-                if (c1.is_valid_element(e)) {
-                    auto idx = c1.get_multidimensional_index(e);
-                    const int i = base_i + idx[0];
-                    const int j = base_j + idx[1];
-                    if (i >= j && i < p.N && j < p.N) {
-                        const size_t pos = (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                        if constexpr (UseDiagF32) {
-                            if (i == j) {
-                                const int gi = p.c_row0 + i;
-                                const float base = (bmode == 0) ? 0.0f : ((bmode == 1) ? diag_r[gi] : (beta * diag_r[gi]));
-                                const float d1 = fma(a1, c1[e], base);
-                                diag_r[gi] = d1;
-                                Cr[pos] = static_cast<CType>(d1);
-                            } else {
-                                const float cur = (bmode == 0) ? 0.0f : static_cast<float>(Cr[pos]);
-                                const float base = (bmode == 0) ? 0.0f : ((bmode == 1) ? cur : (beta * cur));
-                                Cr[pos] = static_cast<CType>(fma(a1, c1[e], base));
-                            }
-                        } else {
-                            const float cur = (bmode == 0) ? 0.0f : static_cast<float>(Cr[pos]);
-                            const float base = (bmode == 0) ? 0.0f : ((bmode == 1) ? cur : (beta * cur));
-                            Cr[pos] = static_cast<CType>(fma(a1, c1[e], base));
-                        }
-                    }
-                }
-            }
-        }
+        zmxp_store_herk_real<1, UseDiagF32>(
+            c1, c2, Cr, diag_r, p, base_i, base_j, strict_lower && full_tile, a1, 0.0f);
     } else if (bmode != 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-            if (c1.is_valid_element(e)) {
-                auto idx = c1.get_multidimensional_index(e);
-                const int i = base_i + idx[0];
-                const int j = base_j + idx[1];
-                if (i >= j && i < p.N && j < p.N) {
-                    const size_t pos = (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    if constexpr (UseDiagF32) {
-                        if (i == j) {
-                            const int gi = p.c_row0 + i;
-                            const float d1 = (bmode == 0) ? 0.0f : (beta * diag_r[gi]);
-                            diag_r[gi] = d1;
-                            Cr[pos] = static_cast<CType>(d1);
-                        } else {
-                            Cr[pos] = static_cast<CType>((bmode == 0) ? 0.0f : (beta * static_cast<float>(Cr[pos])));
-                        }
-                    } else {
-                        Cr[pos] = static_cast<CType>((bmode == 0) ? 0.0f : (beta * static_cast<float>(Cr[pos])));
-                    }
-                }
-            }
-        }
+        zmxp_store_herk_real<0, UseDiagF32>(
+            c1, c2, Cr, diag_r, p, base_i, base_j, false, 0.0f, 0.0f);
     }
 
     /* Imag strict-lower part: Ci = beta*Ci + a_ir*(Li*Lr^T - Lr*Li^T), diag = 0.0f */
     if (a_ir != 0.0f) {
-        #pragma unroll
-        for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = 0.0f; }
+        mxp_clear(c1);
         op_mul.run(sLi_y, sLr_x, c1); /* c1 = Lr_x * Li_y^T */
         #pragma unroll
         for (uint16_t e = 0; e < c1.get_capacity(); ++e) { if (c1.is_valid_element(e)) c1[e] = -c1[e]; }
         op_mac.run(sLr_y, sLi_x, c1); /* c1 = Li_x * Lr_y^T - Lr_x * Li_y^T */
 
         if (strict_lower && full_tile && bmode == 1) {
-            #pragma unroll
-            for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
-                if (c1.is_valid_element(e)) {
-                    auto idx = c1.get_multidimensional_index(e);
-                    const size_t pos =
-                        (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                        (size_t)(p.c_row0 + base_i + idx[0]);
-                    Ci[pos] = static_cast<CType>(fma(a_ir, c1[e], static_cast<float>(Ci[pos])));
-                }
-            }
+            zmxp_store_tile<ZmxpResult::Single, true, MxpBeta::Add, CType>(
+                c1, c1, Ci, nullptr, p, base_i, base_j, p.N, a_ir, 0.0f);
         } else {
             #pragma unroll
             for (uint16_t e = 0; e < c1.get_capacity(); ++e) {
@@ -1324,112 +893,6 @@ inline void zmxp_cherk_lower_4m_impl(
 }
 
 /* ============================================================================
- * Optional 1-Accumulator Split Dual-Epilogue Kernel (for OZAKI_ZMXP_FUSED=0 A/B)
- * ============================================================================ */
-
-template <typename TensorT, typename PtrT = TensorT>
-inline void zmxp_gemm_1acc_dual_impl(
-    device PtrT *A_plane,
-    device PtrT *B_plane,
-    device float *Cr,
-    device float *Ci,
-    constant ozaki_zmxp_1acc_params_t &p,
-    uint2 tgid)
-{
-    if (p.M <= 0 || p.N <= 0 || p.K_pad <= 0) return;
-
-    constexpr int SM = ZMXP_GEMM_SM;
-    constexpr int SN = ZMXP_GEMM_SN;
-
-    uint2 tile;
-    if (p.lower_only != 0) {
-        if (SM == SN) {
-            tile = zmxp_swizzle_tri_xy(tgid.x, p.N_pad / SM, p.swizzle_log2);
-        } else {
-            tile = zmxp_swizzle_tile_xy(tgid, p.M_pad / SN, p.N_pad / SM, p.swizzle_log2);
-            if (((int)tile.x + 1) * SN <= (int)tile.y * SM) return;
-        }
-    } else {
-        tile = zmxp_swizzle_tile_xy(tgid, p.M_pad / SN, p.N_pad / SM, p.swizzle_log2);
-    }
-
-    auto A_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(
-        A_plane + (size_t)p.a_row_off * (size_t)p.K_pad, dextents<int32_t, 2>(p.K_pad, p.M_pad));
-    auto B_t = tensor<device TensorT, dextents<int32_t, 2>, tensor_inline>(
-        B_plane + (size_t)p.b_row_off * (size_t)p.K_pad, dextents<int32_t, 2>(p.K_pad, p.N_pad));
-
-    constexpr auto desc = matmul2d_descriptor(
-        SM, SN, static_cast<int>(dynamic_extent),
-        false, true, false, matmul2d_descriptor::mode::multiply);
-    matmul2d<desc, execution_simdgroups<ZMXP_GEMM_NSG>> op;
-
-    const int base_i = (int)(tile.x * SN);
-    const int base_j = (int)(tile.y * SM);
-    auto mLhs = B_t.slice(0, base_j);
-    auto mRhs = A_t.slice(0, base_i);
-    auto cT = op.get_destination_cooperative_tensor<decltype(mLhs), decltype(mRhs), float>();
-    #pragma unroll
-    for (uint16_t e = 0; e < cT.get_capacity(); ++e) {
-        if (cT.is_valid_element(e)) cT[e] = 0.0f;
-    }
-    op.run(mLhs, mRhs, cT);
-
-    const float ar = p.alpha_r;
-    const float ai = p.alpha_i;
-    const int br = p.beta_r_mode;
-    const int bi = p.beta_i_mode;
-    const bool full = (base_i + SN <= p.M) && (base_j + SM <= p.N);
-    const bool sl = (p.lower_only == 0) || (base_i > base_j + SM - 1);
-
-    if (sl && full && br == 1 && bi == 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < cT.get_capacity(); ++e) {
-            if (cT.is_valid_element(e)) {
-                auto idx = cT.get_multidimensional_index(e);
-                const size_t pos =
-                    (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                    (size_t)(p.c_row0 + base_i + idx[0]);
-                const float v = cT[e];
-                Cr[pos] = fma(ar, v, Cr[pos]);
-                Ci[pos] = fma(ai, v, Ci[pos]);
-            }
-        }
-    } else if (sl && full && br == -1 && bi == 1) {
-        #pragma unroll
-        for (uint16_t e = 0; e < cT.get_capacity(); ++e) {
-            if (cT.is_valid_element(e)) {
-                auto idx = cT.get_multidimensional_index(e);
-                const size_t pos =
-                    (size_t)(p.c_col0 + base_j + idx[1]) * (size_t)p.c_ld +
-                    (size_t)(p.c_row0 + base_i + idx[0]);
-                Ci[pos] = fma(ai, cT[e], Ci[pos]);
-            }
-        }
-    } else {
-        #pragma unroll
-        for (uint16_t e = 0; e < cT.get_capacity(); ++e) {
-            if (cT.is_valid_element(e)) {
-                auto idx = cT.get_multidimensional_index(e);
-                const int i = base_i + idx[0];
-                const int j = base_j + idx[1];
-                if (i < p.M && j < p.N && (p.lower_only == 0 || i >= j)) {
-                    const size_t pos =
-                        (size_t)(p.c_col0 + j) * (size_t)p.c_ld + (size_t)(p.c_row0 + i);
-                    const float v = cT[e];
-                    if (br == 1) Cr[pos] = fma(ar, v, Cr[pos]);
-                    else if (br == 0) Cr[pos] = ar * v;
-                    if (bi >= 0) {
-                        if (p.lower_only != 0 && i == j) Ci[pos] = 0.0f;
-                        else if (bi == 1) Ci[pos] = fma(ai, v, Ci[pos]);
-                        else if (bi == 0) Ci[pos] = ai * v;
-                    }
-                }
-            }
-        }
-    }
-}
-
-/* ============================================================================
  * Dynamic Single-CB Dispatch Helpers (0 B TGEM + Lean Split 3M/4M Cond2!)
  * ============================================================================ */
 
@@ -1443,7 +906,7 @@ inline void zmxp_gemm_dyn_impl(
     device ozaki_zmxp_gpu_scale_t *sc,
     uint2 tgid)
 {
-    if (sc->bad_flag != 0u) return;
+    if (mxp_scale_failed(sc)) return;
     if (sc->max_r_bits == 0u && sc->max_i_bits == 0u) return;
 
     if (sc->use_3m != 0u) {
@@ -1453,7 +916,7 @@ inline void zmxp_gemm_dyn_impl(
             a_s = p.alpha_rr * ldexp(1.0f, sh);
         }
         if (!isfinite(a_s)) {
-            sc->bad_flag = 1u;
+            mxp_fail_scale(sc);
             return;
         }
         zmxp_gemm_3m_impl<TensorT, PtrT, CType>(A_pack, B_pack, Cr, Ci, p, a_s, tgid);
@@ -1487,7 +950,7 @@ inline void zmxp_gemm_dyn_impl(
             }
         }
         if (!isfinite(arr) || !isfinite(aii) || !isfinite(ari) || !isfinite(air)) {
-            sc->bad_flag = 1u;
+            mxp_fail_scale(sc);
             return;
         }
         zmxp_gemm_4m_impl<TensorT, PtrT, CType>(A_pack, B_pack, Cr, Ci, p, arr, aii, ari, air, tgid);
@@ -1509,15 +972,15 @@ inline void zmxp_gemm_3m_cond2_impl(
 {
     const bool da = (p.use_dyn_scale & 1) != 0;
     const bool db = (p.use_dyn_scale & 2) != 0;
-    if (da && (sc_a->bad_flag != 0u || sc_a->use_3m == 0u || (sc_a->max_r_bits == 0u && sc_a->max_i_bits == 0u))) return;
-    if (db && (sc_b->bad_flag != 0u || sc_b->use_3m == 0u || (sc_b->max_r_bits == 0u && sc_b->max_i_bits == 0u))) return;
+    if (da && (mxp_scale_failed(sc_a) || sc_a->use_3m == 0u || (sc_a->max_r_bits == 0u && sc_a->max_i_bits == 0u))) return;
+    if (db && (mxp_scale_failed(sc_b) || sc_b->use_3m == 0u || (sc_b->max_r_bits == 0u && sc_b->max_i_bits == 0u))) return;
     int sh = 0;
     if (da) sh += sc_a->shift_r_exp;
     if (db) sh += sc_b->shift_r_exp;
     const float a_s = (sh != 0) ? (p.alpha_rr * ldexp(1.0f, sh)) : p.alpha_rr;
     if (!isfinite(a_s)) {
-        if (da) sc_a->bad_flag = 1u;
-        else if (db) sc_b->bad_flag = 1u;
+        if (da) mxp_fail_scale(sc_a);
+        else if (db) mxp_fail_scale(sc_b);
         return;
     }
     zmxp_gemm_3m_impl<TensorT, PtrT, CType>(A_pack, B_pack, Cr, Ci, p, a_s, tgid);
@@ -1536,8 +999,8 @@ inline void zmxp_gemm_4m_cond2_impl(
 {
     const bool da = (p.use_dyn_scale & 1) != 0;
     const bool db = (p.use_dyn_scale & 2) != 0;
-    if (da && sc_a->bad_flag != 0u) return;
-    if (db && sc_b->bad_flag != 0u) return;
+    if (da && mxp_scale_failed(sc_a)) return;
+    if (db && mxp_scale_failed(sc_b)) return;
     if (da && sc_a->max_r_bits == 0u && sc_a->max_i_bits == 0u) return;
     if (db && sc_b->max_r_bits == 0u && sc_b->max_i_bits == 0u) return;
     const bool a_3m = !da || (sc_a->use_3m != 0u);
@@ -1566,32 +1029,26 @@ inline void zmxp_gemm_4m_cond2_impl(
     if (ari != 0.0f && e_ri != 0) ari *= ldexp(1.0f, e_ri);
     if (air != 0.0f && e_ir != 0) air *= ldexp(1.0f, e_ir);
     if (!isfinite(arr) || !isfinite(aii) || !isfinite(ari) || !isfinite(air)) {
-        if (da) sc_a->bad_flag = 1u;
-        else if (db) sc_b->bad_flag = 1u;
+        if (da) mxp_fail_scale(sc_a);
+        else if (db) mxp_fail_scale(sc_b);
         return;
     }
     zmxp_gemm_4m_impl<TensorT, PtrT, CType>(A_pack, B_pack, Cr, Ci, p, arr, aii, ari, air, tgid);
 }
 
-template <typename TensorT, typename PtrT = TensorT, typename CType = float, bool UseDiagF32 = false>
-inline void zmxp_cherk_lower_dyn_impl(
-    device PtrT *L_pack,
-    device CType *Cr,
-    device CType *Ci,
-    device float *diag_r,
-    constant ozaki_zmxp_gemm_params_t &p,
-    device ozaki_zmxp_gpu_scale_t *sc,
-    uint2 tgid)
+// The adaptive FP32-output kernel may choose either product. Resident
+// kernels instantiate only their own method to keep the two PSOs separate.
+template <bool Three, bool UseDiagF32, typename TensorT, typename PtrT, typename CType>
+inline void zmxp_cherk_scaled(
+    device PtrT *L_pack, device CType *Cr, device CType *Ci, device float *diag_r,
+    constant ozaki_zmxp_gemm_params_t &p, device ozaki_zmxp_gpu_scale_t *sc, uint2 tgid)
 {
-    if (sc->bad_flag != 0u) return;
-    if (sc->max_r_bits == 0u && sc->max_i_bits == 0u) return;
-
-    if (sc->use_3m != 0u) {
+    if constexpr (Three) {
         const float a_s = (p.use_dyn_scale != 0)
             ? (p.alpha_rr * ldexp(1.0f, 2 * sc->shift_r_exp))
             : p.alpha_rr;
         if (!isfinite(a_s)) {
-            sc->bad_flag = 1u;
+            mxp_fail_scale(sc);
             return;
         }
         zmxp_cherk_lower_3m_impl<TensorT, PtrT, CType, UseDiagF32>(L_pack, Cr, Ci, diag_r, p, a_s, tgid);
@@ -1605,101 +1062,265 @@ inline void zmxp_cherk_lower_dyn_impl(
             air *= ldexp(1.0f, sc->shift_r_exp + sc->shift_i_exp);
         }
         if (!isfinite(arr) || !isfinite(aii) || !isfinite(air)) {
-            sc->bad_flag = 1u;
+            mxp_fail_scale(sc);
             return;
         }
         zmxp_cherk_lower_4m_impl<TensorT, PtrT, CType, UseDiagF32>(L_pack, Cr, Ci, diag_r, p, arr, aii, air, tgid);
     }
 }
 
-template <typename TensorT, typename PtrT = TensorT, typename CType = float, bool UseDiagF32 = false>
-inline void zmxp_cherk_lower_3m_cond_impl(
-    device PtrT *L_pack,
-    device CType *Cr,
-    device CType *Ci,
-    device float *diag_r,
-    constant ozaki_zmxp_gemm_params_t &p,
-    device ozaki_zmxp_gpu_scale_t *sc,
-    uint2 tgid)
+template <typename TensorT, typename PtrT = TensorT>
+inline void zmxp_cherk_lower_dyn_impl(
+    device PtrT *L_pack, device float *Cr, device float *Ci,
+    constant ozaki_zmxp_gemm_params_t &p, device ozaki_zmxp_gpu_scale_t *sc, uint2 tgid)
 {
-    if (sc->bad_flag != 0u || sc->use_3m == 0u || (sc->max_r_bits == 0u && sc->max_i_bits == 0u)) return;
-    const float a_s = (p.use_dyn_scale != 0)
-        ? (p.alpha_rr * ldexp(1.0f, 2 * sc->shift_r_exp))
-        : p.alpha_rr;
-    if (!isfinite(a_s)) {
-        sc->bad_flag = 1u;
-        return;
+    if (mxp_scale_failed(sc) || (sc->max_r_bits == 0u && sc->max_i_bits == 0u)) return;
+    if (sc->use_3m != 0u) {
+        zmxp_cherk_scaled<true, false, TensorT>(L_pack, Cr, Ci, Cr, p, sc, tgid);
+    } else {
+        zmxp_cherk_scaled<false, false, TensorT>(L_pack, Cr, Ci, Cr, p, sc, tgid);
     }
-    zmxp_cherk_lower_3m_impl<TensorT, PtrT, CType, UseDiagF32>(L_pack, Cr, Ci, diag_r, p, a_s, tgid);
 }
 
-template <typename TensorT, typename PtrT = TensorT, typename CType = float, bool UseDiagF32 = false>
-inline void zmxp_cherk_lower_4m_cond_impl(
-    device PtrT *L_pack,
-    device CType *Cr,
-    device CType *Ci,
-    device float *diag_r,
-    constant ozaki_zmxp_gemm_params_t &p,
-    device ozaki_zmxp_gpu_scale_t *sc,
-    uint2 tgid)
+template <bool Three, typename T>
+inline void zmxp_cherk_resident(
+    device T *L_pack, device T *Cr, device T *Ci, device float *diag_r,
+    constant ozaki_zmxp_gemm_params_t &p, device ozaki_zmxp_gpu_scale_t *sc, uint2 tgid)
 {
-    if (sc->bad_flag != 0u || sc->use_3m != 0u || (sc->max_r_bits == 0u && sc->max_i_bits == 0u)) return;
-    float arr = (sc->max_r_bits != 0u) ? p.alpha_rr : 0.0f;
-    float aii = (sc->max_i_bits != 0u) ? p.alpha_ii : 0.0f;
-    float air = (sc->max_r_bits != 0u && sc->max_i_bits != 0u) ? p.alpha_ir : 0.0f;
-    if (p.use_dyn_scale != 0) {
-        arr *= ldexp(1.0f, 2 * sc->shift_r_exp);
-        aii *= ldexp(1.0f, 2 * sc->shift_i_exp);
-        air *= ldexp(1.0f, sc->shift_r_exp + sc->shift_i_exp);
-    }
-    if (!isfinite(arr) || !isfinite(aii) || !isfinite(air)) {
-        sc->bad_flag = 1u;
-        return;
-    }
-    zmxp_cherk_lower_4m_impl<TensorT, PtrT, CType, UseDiagF32>(L_pack, Cr, Ci, diag_r, p, arr, aii, air, tgid);
+    if (mxp_scale_failed(sc) || (sc->use_3m != 0u) != Three) return;
+    if (sc->max_r_bits == 0u && sc->max_i_bits == 0u) return;
+    zmxp_cherk_scaled<Three, true, T>(L_pack, Cr, Ci, diag_r, p, sc, tgid);
 }
 
-/* ============================================================================
- * Exported Compute Kernels
- * ============================================================================ */
+// One entry point per invocation. The storage types come from the buffer
+// signatures. Only MPP needs a distinct tensor element type for FP8.
+#define ZMXP_EXPORT_PANEL_REDUCE(NAME, T)                                               \
+kernel void NAME(                                                                       \
+    device const T *src_r [[buffer(0)]],                                                \
+    device const T *src_i [[buffer(1)]],                                                \
+    device atomic_uint *scale_raw [[buffer(2)]],                                        \
+    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],                                 \
+    uint tgid [[threadgroup_position_in_grid]],                                         \
+    uint tid [[thread_position_in_threadgroup]],                                        \
+    uint tg_size [[threads_per_threadgroup]],                                           \
+    uint num_tgs [[threadgroups_per_grid]])                                             \
+{                                                                                       \
+    threadgroup uint sh_mr[256];                                                        \
+    threadgroup uint sh_mi[256];                                                        \
+    threadgroup uint sh_bad[256];                                                       \
+    zmxp_panel_reduce_max_planar_impl<T>(                                               \
+        src_r, src_i, scale_raw, p, sh_mr, sh_mi, sh_bad, tgid, tid, tg_size, num_tgs); \
+}
+
+#define ZMXP_EXPORT_PACK_TRANS(NAME, SRC_T, DST_T)                                      \
+kernel void NAME(                                                                       \
+    device const SRC_T *src_r [[buffer(0)]],                                            \
+    device const SRC_T *src_i [[buffer(1)]],                                            \
+    device DST_T *dst [[buffer(2)]],                                                    \
+    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],                                 \
+    uint2 tgid [[threadgroup_position_in_grid]],                                        \
+    uint2 tid [[thread_position_in_threadgroup]])                                       \
+{                                                                                       \
+    threadgroup float sh_r[32][33];                                                     \
+    threadgroup float sh_i[32][33];                                                     \
+    zmxp_pack_col_trans_impl<DST_T, SRC_T>(                                             \
+        src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, sh_r, sh_i, tgid, tid);     \
+}
+
+#define ZMXP_EXPORT_PACK_TRANS_DYN(NAME, SRC_T, DST_T, SCALE_R, SCALE_I)                \
+kernel void NAME(                                                                       \
+    device const SRC_T *src_r [[buffer(0)]],                                            \
+    device const SRC_T *src_i [[buffer(1)]],                                            \
+    device DST_T *dst [[buffer(2)]],                                                    \
+    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],                                 \
+    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],                              \
+    uint2 tgid [[threadgroup_position_in_grid]],                                        \
+    uint2 tid [[thread_position_in_threadgroup]])                                       \
+{                                                                                       \
+    if (mxp_scale_failed(sc)) return;                                                   \
+    threadgroup float sh_r[32][33];                                                     \
+    threadgroup float sh_i[32][33];                                                     \
+    const int mode = (sc->use_3m != 0u) ? p.mode : 0;                                   \
+    zmxp_pack_col_trans_impl<DST_T, SRC_T>(                                             \
+        src_r, src_i, dst, p, SCALE_R, SCALE_I, mode, sh_r, sh_i, tgid, tid);           \
+}
+
+#define ZMXP_EXPORT_PACK_COPY(NAME, SRC_T, DST_T)                                       \
+kernel void NAME(                                                                       \
+    device const SRC_T *src_r [[buffer(0)]],                                            \
+    device const SRC_T *src_i [[buffer(1)]],                                            \
+    device DST_T *dst [[buffer(2)]],                                                    \
+    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],                                 \
+    uint2 gid [[thread_position_in_grid]])                                              \
+{                                                                                       \
+    zmxp_pack_col_copy_impl<DST_T, SRC_T>(                                              \
+        src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, gid);                       \
+}
+
+#define ZMXP_EXPORT_PACK_COPY_DYN(NAME, SRC_T, DST_T, SCALE_R, SCALE_I)                 \
+kernel void NAME(                                                                       \
+    device const SRC_T *src_r [[buffer(0)]],                                            \
+    device const SRC_T *src_i [[buffer(1)]],                                            \
+    device DST_T *dst [[buffer(2)]],                                                    \
+    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],                                 \
+    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],                              \
+    uint2 gid [[thread_position_in_grid]])                                              \
+{                                                                                       \
+    if (mxp_scale_failed(sc)) return;                                                   \
+    const int mode = (sc->use_3m != 0u) ? p.mode : 0;                                   \
+    zmxp_pack_col_copy_impl<DST_T, SRC_T>(src_r, src_i, dst, p, SCALE_R, SCALE_I, mode, gid); \
+}
+
+#define ZMXP_EXPORT_LASWP_RESIDENT(NAME, T)                                             \
+kernel void NAME(                                                                       \
+    device T *Cr [[buffer(0)]],                                                         \
+    device T *Ci [[buffer(1)]],                                                         \
+    device const uint32_t *offsets [[buffer(2)]],                                       \
+    device const uint32_t *rows [[buffer(3)]],                                          \
+    constant ozaki_zmxp_laswp_params_t &p [[buffer(4)]],                                \
+    device float *diag_r [[buffer(5)]],                                                 \
+    device float *diag_i [[buffer(6)]],                                                 \
+    uint tgid [[threadgroup_position_in_grid]],                                         \
+    uint sg_id [[simdgroup_index_in_threadgroup]],                                      \
+    uint sg_count [[simdgroups_per_threadgroup]],                                       \
+    uint lane [[thread_index_in_simdgroup]],                                            \
+    uint sg_size [[threads_per_simdgroup]])                                             \
+{                                                                                       \
+    mxp_laswp_col<true, true, T>(                                                       \
+        Cr, Ci, offsets, rows, p, diag_r, diag_i, tgid, sg_id, sg_count, lane, sg_size); \
+}
+
+#define ZMXP_EXPORT_GEMM_3M(NAME, PACK_T, C_T, TENSOR_T)                                \
+kernel void NAME(                                                                       \
+    device PACK_T *A_pack [[buffer(0)]],                                                \
+    device PACK_T *B_pack [[buffer(1)]],                                                \
+    device C_T *Cr [[buffer(2)]],                                                       \
+    device C_T *Ci [[buffer(3)]],                                                       \
+    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],                                 \
+    uint2 tgid [[threadgroup_position_in_grid]])                                        \
+{                                                                                       \
+    zmxp_gemm_3m_impl<TENSOR_T>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, tgid);           \
+}
+
+#define ZMXP_EXPORT_GEMM_4M(NAME, PACK_T, C_T, TENSOR_T)                                \
+kernel void NAME(                                                                       \
+    device PACK_T *A_pack [[buffer(0)]],                                                \
+    device PACK_T *B_pack [[buffer(1)]],                                                \
+    device C_T *Cr [[buffer(2)]],                                                       \
+    device C_T *Ci [[buffer(3)]],                                                       \
+    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],                                 \
+    uint2 tgid [[threadgroup_position_in_grid]])                                        \
+{                                                                                       \
+    zmxp_gemm_4m_impl<TENSOR_T>(                                                        \
+        A_pack, B_pack, Cr, Ci, p, p.alpha_rr, p.alpha_ii, p.alpha_ri, p.alpha_ir, tgid); \
+}
+
+#define ZMXP_EXPORT_GEMM_DYN(NAME, PACK_T, C_T, TENSOR_T)                               \
+kernel void NAME(                                                                       \
+    device PACK_T *A_pack [[buffer(0)]],                                                \
+    device PACK_T *B_pack [[buffer(1)]],                                                \
+    device C_T *Cr [[buffer(2)]],                                                       \
+    device C_T *Ci [[buffer(3)]],                                                       \
+    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],                                 \
+    device ozaki_zmxp_gpu_scale_t *sc [[buffer(5)]],                                    \
+    uint2 tgid [[threadgroup_position_in_grid]])                                        \
+{                                                                                       \
+    zmxp_gemm_dyn_impl<TENSOR_T>(A_pack, B_pack, Cr, Ci, p, sc, tgid);                  \
+}
+
+#define ZMXP_EXPORT_GEMM_RESIDENT_COND2(NAME, T, IMPL)                                  \
+kernel void NAME(                                                                       \
+    device T *A_pack [[buffer(0)]],                                                     \
+    device T *B_pack [[buffer(1)]],                                                     \
+    device T *Cr [[buffer(2)]],                                                         \
+    device T *Ci [[buffer(3)]],                                                         \
+    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],                                 \
+    device ozaki_zmxp_gpu_scale_t *sc_a [[buffer(5)]],                                  \
+    device ozaki_zmxp_gpu_scale_t *sc_b [[buffer(6)]],                                  \
+    uint2 tgid [[threadgroup_position_in_grid]])                                        \
+{                                                                                       \
+    IMPL<T, T, T>(A_pack, B_pack, Cr, Ci, p, sc_a, sc_b, tgid);                         \
+}
+
+#define ZMXP_EXPORT_CHERK_3M(NAME, PACK_T, TENSOR_T)                                    \
+kernel void NAME(                                                                       \
+    device PACK_T *L_pack [[buffer(0)]],                                                \
+    device float *Cr [[buffer(1)]],                                                     \
+    device float *Ci [[buffer(2)]],                                                     \
+    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],                                 \
+    uint2 tgid [[threadgroup_position_in_grid]])                                        \
+{                                                                                       \
+    zmxp_cherk_lower_3m_impl<TENSOR_T>(L_pack, Cr, Ci, Cr, p, p.alpha_rr, tgid);        \
+}
+
+#define ZMXP_EXPORT_CHERK_4M(NAME, PACK_T, TENSOR_T)                                    \
+kernel void NAME(                                                                       \
+    device PACK_T *L_pack [[buffer(0)]],                                                \
+    device float *Cr [[buffer(1)]],                                                     \
+    device float *Ci [[buffer(2)]],                                                     \
+    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],                                 \
+    uint2 tgid [[threadgroup_position_in_grid]])                                        \
+{                                                                                       \
+    zmxp_cherk_lower_4m_impl<TENSOR_T>(                                                 \
+        L_pack, Cr, Ci, Cr, p, p.alpha_rr, p.alpha_ii, p.alpha_ir, tgid);               \
+}
+
+#define ZMXP_EXPORT_CHERK_DYN(NAME, PACK_T, TENSOR_T)                                   \
+kernel void NAME(                                                                       \
+    device PACK_T *L_pack [[buffer(0)]],                                                \
+    device float *Cr [[buffer(1)]],                                                     \
+    device float *Ci [[buffer(2)]],                                                     \
+    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],                                 \
+    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],                                    \
+    uint2 tgid [[threadgroup_position_in_grid]])                                        \
+{                                                                                       \
+    zmxp_cherk_lower_dyn_impl<TENSOR_T>(L_pack, Cr, Ci, p, sc, tgid);                   \
+}
+
+#define ZMXP_EXPORT_CHERK_RESIDENT_3M(NAME, T)                                          \
+kernel void NAME(                                                                       \
+    device T *L_pack [[buffer(0)]],                                                     \
+    device T *Cr [[buffer(1)]],                                                         \
+    device T *Ci [[buffer(2)]],                                                         \
+    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],                                 \
+    device float *diag_r [[buffer(4)]],                                                 \
+    uint2 tgid [[threadgroup_position_in_grid]])                                        \
+{                                                                                       \
+    zmxp_cherk_lower_3m_impl<T, T, T, true>(L_pack, Cr, Ci, diag_r, p, p.alpha_rr, tgid); \
+}
+
+#define ZMXP_EXPORT_CHERK_RESIDENT_4M(NAME, T)                                          \
+kernel void NAME(                                                                       \
+    device T *L_pack [[buffer(0)]],                                                     \
+    device T *Cr [[buffer(1)]],                                                         \
+    device T *Ci [[buffer(2)]],                                                         \
+    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],                                 \
+    device float *diag_r [[buffer(4)]],                                                 \
+    uint2 tgid [[threadgroup_position_in_grid]])                                        \
+{                                                                                       \
+    zmxp_cherk_lower_4m_impl<T, T, T, true>(                                            \
+        L_pack, Cr, Ci, diag_r, p, p.alpha_rr, p.alpha_ii, p.alpha_ir, tgid);           \
+}
+
+#define ZMXP_EXPORT_CHERK_RESIDENT_DYN(NAME, T, THREE)                                  \
+kernel void NAME(                                                                       \
+    device T *L_pack [[buffer(0)]],                                                     \
+    device T *Cr [[buffer(1)]],                                                         \
+    device T *Ci [[buffer(2)]],                                                         \
+    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],                                 \
+    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],                                    \
+    device float *diag_r [[buffer(5)]],                                                 \
+    uint2 tgid [[threadgroup_position_in_grid]])                                        \
+{                                                                                       \
+    zmxp_cherk_resident<THREE, T>(L_pack, Cr, Ci, diag_r, p, sc, tgid);                 \
+}
 
 #if !ZMXP_ENABLE_BF16 && !ZMXP_ENABLE_FP8
 
-/* Single-pass planar (Ar, Ai) max_abs + finiteness reduction for Schedule A+.
+/* Single-pass planar (Ar, Ai) max_abs + finiteness reduction before dynamic scaling.
  * Scans ColMajor rectangle [rows x cols] at (src_row0, src_col0), stride src_ld. */
-kernel void zmxp_panel_reduce_max_planar_f32(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device atomic_uint *scale_raw [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint tgid [[threadgroup_position_in_grid]],
-    uint tid [[thread_position_in_threadgroup]],
-    uint tg_size [[threads_per_threadgroup]],
-    uint num_tgs [[threadgroups_per_grid]])
-{
-    threadgroup uint sh_mr[256];
-    threadgroup uint sh_mi[256];
-    threadgroup uint sh_bad[256];
-    zmxp_panel_reduce_max_planar_impl<float>(
-        src_r, src_i, scale_raw, p, sh_mr, sh_mi, sh_bad, tgid, tid, tg_size, num_tgs);
-}
-
-kernel void zmxp_panel_reduce_max_planar_r16_f16(
-    device const half *src_r [[buffer(0)]],
-    device const half *src_i [[buffer(1)]],
-    device atomic_uint *scale_raw [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint tgid [[threadgroup_position_in_grid]],
-    uint tid [[thread_position_in_threadgroup]],
-    uint tg_size [[threads_per_threadgroup]],
-    uint num_tgs [[threadgroups_per_grid]])
-{
-    threadgroup uint sh_mr[256];
-    threadgroup uint sh_mi[256];
-    threadgroup uint sh_bad[256];
-    zmxp_panel_reduce_max_planar_impl<half>(
-        src_r, src_i, scale_raw, p, sh_mr, sh_mi, sh_bad, tgid, tid, tg_size, num_tgs);
-}
+ZMXP_EXPORT_PANEL_REDUCE(zmxp_panel_reduce_max_planar_f32, float)
+ZMXP_EXPORT_PANEL_REDUCE(zmxp_panel_reduce_max_planar_r16_f16, half)
 
 kernel void zmxp_panel_finalize_scale_planar_f32(
     device ozaki_zmxp_gpu_scale_t *sc [[buffer(0)]],
@@ -1707,7 +1328,7 @@ kernel void zmxp_panel_finalize_scale_planar_f32(
 {
     const uint mr = sc->max_r_bits;
     const uint mi = sc->max_i_bits;
-    if (sc->bad_flag != 0u || (mr == 0u && mi == 0u)) {
+    if (mxp_scale_failed(sc) || (mr == 0u && mi == 0u)) {
         sc->use_3m = 0u;
         sc->shift_r_exp = 0;
         sc->shift_i_exp = 0;
@@ -1748,807 +1369,91 @@ kernel void zmxp_panel_finalize_scale_planar_f32(
 }
 
 /* ---- Pack kernels (FP32 & FP16 — FP32-resident & 2B-resident half) ---- */
-kernel void zmxp_pack_col_trans_f32(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device float *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    zmxp_pack_col_trans_impl<float>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, sh_r, sh_i, tgid, tid);
-}
+ZMXP_EXPORT_PACK_TRANS(zmxp_pack_col_trans_f32, float, float)
+ZMXP_EXPORT_PACK_TRANS_DYN(zmxp_pack_col_trans_dyn_f32, float, float, 1.0f, 1.0f)
+ZMXP_EXPORT_PACK_COPY(zmxp_pack_col_copy_f32, float, float)
+ZMXP_EXPORT_PACK_COPY_DYN(zmxp_pack_col_copy_dyn_f32, float, float, 1.0f, 1.0f)
 
-kernel void zmxp_pack_col_trans_dyn_f32(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device float *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    if (sc->bad_flag != 0u) return;
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_trans_impl<float>(src_r, src_i, dst, p, 1.0f, 1.0f, mode, sh_r, sh_i, tgid, tid);
-}
+ZMXP_EXPORT_PACK_TRANS(zmxp_pack_col_trans_f16, float, half)
+ZMXP_EXPORT_PACK_TRANS_DYN(zmxp_pack_col_trans_dyn_f16,
+    float, half, sc->scale_r_down, sc->scale_i_down)
+ZMXP_EXPORT_PACK_COPY(zmxp_pack_col_copy_f16, float, half)
+ZMXP_EXPORT_PACK_COPY_DYN(zmxp_pack_col_copy_dyn_f16,
+    float, half, sc->scale_r_down, sc->scale_i_down)
 
-kernel void zmxp_pack_col_copy_f32(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device float *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    zmxp_pack_col_copy_impl<float>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, gid);
-}
+ZMXP_EXPORT_PACK_TRANS(zmxp_pack_col_trans_r16_f16, half, half)
+ZMXP_EXPORT_PACK_TRANS_DYN(zmxp_pack_col_trans_dyn_r16_f16,
+    half, half, sc->scale_r_down, sc->scale_i_down)
+ZMXP_EXPORT_PACK_COPY(zmxp_pack_col_copy_r16_f16, half, half)
+ZMXP_EXPORT_PACK_COPY_DYN(zmxp_pack_col_copy_dyn_r16_f16,
+    half, half, sc->scale_r_down, sc->scale_i_down)
 
-kernel void zmxp_pack_col_copy_dyn_f32(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device float *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    if (sc->bad_flag != 0u) return;
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_copy_impl<float>(src_r, src_i, dst, p, 1.0f, 1.0f, mode, gid);
-}
+ZMXP_EXPORT_LASWP_RESIDENT(zmxp_laswp_col_r16_f16, half)
 
-kernel void zmxp_pack_col_trans_f16(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device half *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    zmxp_pack_col_trans_impl<half>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, sh_r, sh_i, tgid, tid);
-}
+/* ---- GEMM and CHERK kernels ---- */
+ZMXP_EXPORT_GEMM_3M(zmxp_gemm_3m_f32, float, float, float)
+ZMXP_EXPORT_GEMM_4M(zmxp_gemm_4m_f32, float, float, float)
+ZMXP_EXPORT_GEMM_DYN(zmxp_gemm_dyn_f32, float, float, float)
+ZMXP_EXPORT_CHERK_3M(zmxp_cherk_3m_f32, float, float)
+ZMXP_EXPORT_CHERK_4M(zmxp_cherk_4m_f32, float, float)
+ZMXP_EXPORT_CHERK_DYN(zmxp_cherk_dyn_f32, float, float)
 
-kernel void zmxp_pack_col_trans_dyn_f16(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device half *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    if (sc->bad_flag != 0u) return;
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_trans_impl<half>(src_r, src_i, dst, p, sc->scale_r_down, sc->scale_i_down, mode, sh_r, sh_i, tgid, tid);
-}
-
-kernel void zmxp_pack_col_copy_f16(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device half *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    zmxp_pack_col_copy_impl<half>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, gid);
-}
-
-kernel void zmxp_pack_col_copy_dyn_f16(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device half *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    if (sc->bad_flag != 0u) return;
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_copy_impl<half>(src_r, src_i, dst, p, sc->scale_r_down, sc->scale_i_down, mode, gid);
-}
-
-kernel void zmxp_pack_col_trans_r16_f16(
-    device const half *src_r [[buffer(0)]],
-    device const half *src_i [[buffer(1)]],
-    device half *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    zmxp_pack_col_trans_impl<half, half>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, sh_r, sh_i, tgid, tid);
-}
-
-kernel void zmxp_pack_col_trans_dyn_r16_f16(
-    device const half *src_r [[buffer(0)]],
-    device const half *src_i [[buffer(1)]],
-    device half *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    if (sc->bad_flag != 0u) return;
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_trans_impl<half, half>(src_r, src_i, dst, p, sc->scale_r_down, sc->scale_i_down, mode, sh_r, sh_i, tgid, tid);
-}
-
-kernel void zmxp_pack_col_copy_r16_f16(
-    device const half *src_r [[buffer(0)]],
-    device const half *src_i [[buffer(1)]],
-    device half *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    zmxp_pack_col_copy_impl<half, half>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, gid);
-}
-
-kernel void zmxp_pack_col_copy_dyn_r16_f16(
-    device const half *src_r [[buffer(0)]],
-    device const half *src_i [[buffer(1)]],
-    device half *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    if (sc->bad_flag != 0u) return;
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_copy_impl<half, half>(src_r, src_i, dst, p, sc->scale_r_down, sc->scale_i_down, mode, gid);
-}
-
-/* ---- GPU SIMDgroup-per-Column Planar CLASWP (Base: FP32 & 2B FP16) ---- */
-kernel void zmxp_laswp_col_f32(
-    device float *Cr [[buffer(0)]],
-    device float *Ci [[buffer(1)]],
-    device const uint32_t *offsets [[buffer(2)]],
-    device const uint32_t *rows [[buffer(3)]],
-    constant ozaki_zmxp_laswp_params_t &p [[buffer(4)]],
-    uint tgid [[threadgroup_position_in_grid]],
-    uint sg_id [[simdgroup_index_in_threadgroup]],
-    uint sg_count [[simdgroups_per_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]],
-    uint sg_size [[threads_per_simdgroup]])
-{
-    zmxp_laswp_col_sg_impl<float, false>(
-        Cr, Ci, offsets, rows, p, nullptr, nullptr, tgid, sg_id, sg_count, lane, sg_size);
-}
-
-kernel void zmxp_laswp_col_r16_f16(
-    device half *Cr [[buffer(0)]],
-    device half *Ci [[buffer(1)]],
-    device const uint32_t *offsets [[buffer(2)]],
-    device const uint32_t *rows [[buffer(3)]],
-    constant ozaki_zmxp_laswp_params_t &p [[buffer(4)]],
-    device float *diag_r [[buffer(5)]],
-    device float *diag_i [[buffer(6)]],
-    uint tgid [[threadgroup_position_in_grid]],
-    uint sg_id [[simdgroup_index_in_threadgroup]],
-    uint sg_count [[simdgroups_per_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]],
-    uint sg_size [[threads_per_simdgroup]])
-{
-    zmxp_laswp_col_sg_impl<half, true>(
-        Cr, Ci, offsets, rows, p, diag_r, diag_i, tgid, sg_id, sg_count, lane, sg_size);
-}
-
-/* ---- GEMM & CHERK kernels (100% Zero-TGEM 2-Accum + Split Lean Cond2!) ---- */
-kernel void zmxp_gemm_3m_f32(
-    device float *A_pack [[buffer(0)]],
-    device float *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_3m_impl<float>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_gemm_4m_f32(
-    device float *A_pack [[buffer(0)]],
-    device float *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_4m_impl<float>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, p.alpha_ii, p.alpha_ri, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_gemm_dyn_f32(
-    device float *A_pack [[buffer(0)]],
-    device float *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_dyn_impl<float>(A_pack, B_pack, Cr, Ci, p, sc, tgid);
-}
-
-kernel void zmxp_cherk_3m_f32(
-    device float *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_3m_impl<float>(L_pack, Cr, Ci, Cr, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_cherk_4m_f32(
-    device float *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_4m_impl<float>(L_pack, Cr, Ci, Cr, p, p.alpha_rr, p.alpha_ii, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_cherk_dyn_f32(
-    device float *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_dyn_impl<float>(L_pack, Cr, Ci, Cr, p, sc, tgid);
-}
-
-kernel void zmxp_gemm_1acc_f32(
-    device float *A_plane [[buffer(0)]],
-    device float *B_plane [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_1acc_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_1acc_dual_impl<float>(A_plane, B_plane, Cr, Ci, p, tgid);
-}
-
-kernel void zmxp_gemm_3m_f16(
-    device half *A_pack [[buffer(0)]],
-    device half *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_3m_impl<half>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_gemm_4m_f16(
-    device half *A_pack [[buffer(0)]],
-    device half *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_4m_impl<half>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, p.alpha_ii, p.alpha_ri, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_gemm_dyn_f16(
-    device half *A_pack [[buffer(0)]],
-    device half *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_dyn_impl<half>(A_pack, B_pack, Cr, Ci, p, sc, tgid);
-}
-
-kernel void zmxp_cherk_3m_f16(
-    device half *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_3m_impl<half>(L_pack, Cr, Ci, Cr, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_cherk_4m_f16(
-    device half *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_4m_impl<half>(L_pack, Cr, Ci, Cr, p, p.alpha_rr, p.alpha_ii, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_cherk_dyn_f16(
-    device half *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_dyn_impl<half>(L_pack, Cr, Ci, Cr, p, sc, tgid);
-}
-
-kernel void zmxp_gemm_1acc_f16(
-    device half *A_plane [[buffer(0)]],
-    device half *B_plane [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_1acc_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_1acc_dual_impl<half>(A_plane, B_plane, Cr, Ci, p, tgid);
-}
+ZMXP_EXPORT_GEMM_3M(zmxp_gemm_3m_f16, half, float, half)
+ZMXP_EXPORT_GEMM_4M(zmxp_gemm_4m_f16, half, float, half)
+ZMXP_EXPORT_GEMM_DYN(zmxp_gemm_dyn_f16, half, float, half)
+ZMXP_EXPORT_CHERK_3M(zmxp_cherk_3m_f16, half, half)
+ZMXP_EXPORT_CHERK_4M(zmxp_cherk_4m_f16, half, half)
+ZMXP_EXPORT_CHERK_DYN(zmxp_cherk_dyn_f16, half, half)
 
 /* ---- 2-Byte Resident FP16 GEMM & CHERK (0 B TGEM + Split Lean Cond2!) ---- */
-kernel void zmxp_gemm_3m_r16_f16(
-    device half *A_pack [[buffer(0)]],
-    device half *B_pack [[buffer(1)]],
-    device half *Cr [[buffer(2)]],
-    device half *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_3m_impl<half, half, half>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_gemm_4m_r16_f16(
-    device half *A_pack [[buffer(0)]],
-    device half *B_pack [[buffer(1)]],
-    device half *Cr [[buffer(2)]],
-    device half *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_4m_impl<half, half, half>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, p.alpha_ii, p.alpha_ri, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_gemm_dyn_r16_f16(
-    device half *A_pack [[buffer(0)]],
-    device half *B_pack [[buffer(1)]],
-    device half *Cr [[buffer(2)]],
-    device half *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_dyn_impl<half, half, half>(A_pack, B_pack, Cr, Ci, p, sc, tgid);
-}
-
-kernel void zmxp_gemm_3m_cond2_r16_f16(
-    device half *A_pack [[buffer(0)]],
-    device half *B_pack [[buffer(1)]],
-    device half *Cr [[buffer(2)]],
-    device half *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    device ozaki_zmxp_gpu_scale_t *sc_a [[buffer(5)]],
-    device ozaki_zmxp_gpu_scale_t *sc_b [[buffer(6)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_3m_cond2_impl<half, half, half>(A_pack, B_pack, Cr, Ci, p, sc_a, sc_b, tgid);
-}
-
-kernel void zmxp_gemm_4m_cond2_r16_f16(
-    device half *A_pack [[buffer(0)]],
-    device half *B_pack [[buffer(1)]],
-    device half *Cr [[buffer(2)]],
-    device half *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    device ozaki_zmxp_gpu_scale_t *sc_a [[buffer(5)]],
-    device ozaki_zmxp_gpu_scale_t *sc_b [[buffer(6)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_4m_cond2_impl<half, half, half>(A_pack, B_pack, Cr, Ci, p, sc_a, sc_b, tgid);
-}
-
-kernel void zmxp_cherk_3m_r16_f16(
-    device half *L_pack [[buffer(0)]],
-    device half *Cr [[buffer(1)]],
-    device half *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device float *diag_r [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_3m_impl<half, half, half, true>(L_pack, Cr, Ci, diag_r, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_cherk_4m_r16_f16(
-    device half *L_pack [[buffer(0)]],
-    device half *Cr [[buffer(1)]],
-    device half *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device float *diag_r [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_4m_impl<half, half, half, true>(L_pack, Cr, Ci, diag_r, p, p.alpha_rr, p.alpha_ii, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_cherk_dyn_r16_f16(
-    device half *L_pack [[buffer(0)]],
-    device half *Cr [[buffer(1)]],
-    device half *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    device float *diag_r [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_dyn_impl<half, half, half, true>(L_pack, Cr, Ci, diag_r, p, sc, tgid);
-}
-
-kernel void zmxp_cherk_3m_cond_r16_f16(
-    device half *L_pack [[buffer(0)]],
-    device half *Cr [[buffer(1)]],
-    device half *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    device float *diag_r [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_3m_cond_impl<half, half, half, true>(L_pack, Cr, Ci, diag_r, p, sc, tgid);
-}
-
-kernel void zmxp_cherk_4m_cond_r16_f16(
-    device half *L_pack [[buffer(0)]],
-    device half *Cr [[buffer(1)]],
-    device half *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    device float *diag_r [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_4m_cond_impl<half, half, half, true>(L_pack, Cr, Ci, diag_r, p, sc, tgid);
-}
+ZMXP_EXPORT_GEMM_3M(zmxp_gemm_3m_r16_f16, half, half, half)
+ZMXP_EXPORT_GEMM_4M(zmxp_gemm_4m_r16_f16, half, half, half)
+ZMXP_EXPORT_GEMM_RESIDENT_COND2(zmxp_gemm_3m_cond2_r16_f16, half, zmxp_gemm_3m_cond2_impl)
+ZMXP_EXPORT_GEMM_RESIDENT_COND2(zmxp_gemm_4m_cond2_r16_f16, half, zmxp_gemm_4m_cond2_impl)
+ZMXP_EXPORT_CHERK_RESIDENT_3M(zmxp_cherk_3m_r16_f16, half)
+ZMXP_EXPORT_CHERK_RESIDENT_4M(zmxp_cherk_4m_r16_f16, half)
+ZMXP_EXPORT_CHERK_RESIDENT_DYN(zmxp_cherk_3m_cond_r16_f16, half, true)
+ZMXP_EXPORT_CHERK_RESIDENT_DYN(zmxp_cherk_4m_cond_r16_f16, half, false)
 
 #elif ZMXP_ENABLE_BF16
 
 /* Compiled lazily in a separate Metal library so devices without bfloat
  * matmul2d support never break FP32/FP16 compilation. */
 
-kernel void zmxp_panel_reduce_max_planar_r16_bf16(
-    device const bfloat *src_r [[buffer(0)]],
-    device const bfloat *src_i [[buffer(1)]],
-    device atomic_uint *scale_raw [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint tgid [[threadgroup_position_in_grid]],
-    uint tid [[thread_position_in_threadgroup]],
-    uint tg_size [[threads_per_threadgroup]],
-    uint num_tgs [[threadgroups_per_grid]])
-{
-    threadgroup uint sh_mr[256];
-    threadgroup uint sh_mi[256];
-    threadgroup uint sh_bad[256];
-    zmxp_panel_reduce_max_planar_impl<bfloat>(
-        src_r, src_i, scale_raw, p, sh_mr, sh_mi, sh_bad, tgid, tid, tg_size, num_tgs);
-}
+ZMXP_EXPORT_PANEL_REDUCE(zmxp_panel_reduce_max_planar_r16_bf16, bfloat)
 
-kernel void zmxp_pack_col_trans_bf16(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device bfloat *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    zmxp_pack_col_trans_impl<bfloat>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, sh_r, sh_i, tgid, tid);
-}
+ZMXP_EXPORT_PACK_TRANS(zmxp_pack_col_trans_bf16, float, bfloat)
+ZMXP_EXPORT_PACK_TRANS_DYN(zmxp_pack_col_trans_dyn_bf16,
+    float, bfloat, sc->scale_r_down, sc->scale_i_down)
+ZMXP_EXPORT_PACK_COPY(zmxp_pack_col_copy_bf16, float, bfloat)
+ZMXP_EXPORT_PACK_COPY_DYN(zmxp_pack_col_copy_dyn_bf16,
+    float, bfloat, sc->scale_r_down, sc->scale_i_down)
 
-kernel void zmxp_pack_col_trans_dyn_bf16(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device bfloat *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    if (sc->bad_flag != 0u) return;
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_trans_impl<bfloat>(src_r, src_i, dst, p, sc->scale_r_down, sc->scale_i_down, mode, sh_r, sh_i, tgid, tid);
-}
+ZMXP_EXPORT_PACK_TRANS(zmxp_pack_col_trans_r16_bf16, bfloat, bfloat)
+ZMXP_EXPORT_PACK_TRANS_DYN(zmxp_pack_col_trans_dyn_r16_bf16,
+    bfloat, bfloat, sc->scale_r_down, sc->scale_i_down)
+ZMXP_EXPORT_PACK_COPY(zmxp_pack_col_copy_r16_bf16, bfloat, bfloat)
+ZMXP_EXPORT_PACK_COPY_DYN(zmxp_pack_col_copy_dyn_r16_bf16,
+    bfloat, bfloat, sc->scale_r_down, sc->scale_i_down)
 
-kernel void zmxp_pack_col_copy_bf16(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device bfloat *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    zmxp_pack_col_copy_impl<bfloat>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, gid);
-}
+ZMXP_EXPORT_LASWP_RESIDENT(zmxp_laswp_col_r16_bf16, bfloat)
 
-kernel void zmxp_pack_col_copy_dyn_bf16(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device bfloat *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    if (sc->bad_flag != 0u) return;
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_copy_impl<bfloat>(src_r, src_i, dst, p, sc->scale_r_down, sc->scale_i_down, mode, gid);
-}
-
-kernel void zmxp_pack_col_trans_r16_bf16(
-    device const bfloat *src_r [[buffer(0)]],
-    device const bfloat *src_i [[buffer(1)]],
-    device bfloat *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    zmxp_pack_col_trans_impl<bfloat, bfloat>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, sh_r, sh_i, tgid, tid);
-}
-
-kernel void zmxp_pack_col_trans_dyn_r16_bf16(
-    device const bfloat *src_r [[buffer(0)]],
-    device const bfloat *src_i [[buffer(1)]],
-    device bfloat *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    if (sc->bad_flag != 0u) return;
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_trans_impl<bfloat, bfloat>(src_r, src_i, dst, p, sc->scale_r_down, sc->scale_i_down, mode, sh_r, sh_i, tgid, tid);
-}
-
-kernel void zmxp_pack_col_copy_r16_bf16(
-    device const bfloat *src_r [[buffer(0)]],
-    device const bfloat *src_i [[buffer(1)]],
-    device bfloat *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    zmxp_pack_col_copy_impl<bfloat, bfloat>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, gid);
-}
-
-kernel void zmxp_pack_col_copy_dyn_r16_bf16(
-    device const bfloat *src_r [[buffer(0)]],
-    device const bfloat *src_i [[buffer(1)]],
-    device bfloat *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    if (sc->bad_flag != 0u) return;
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_copy_impl<bfloat, bfloat>(src_r, src_i, dst, p, sc->scale_r_down, sc->scale_i_down, mode, gid);
-}
-
-kernel void zmxp_laswp_col_r16_bf16(
-    device bfloat *Cr [[buffer(0)]],
-    device bfloat *Ci [[buffer(1)]],
-    device const uint32_t *offsets [[buffer(2)]],
-    device const uint32_t *rows [[buffer(3)]],
-    constant ozaki_zmxp_laswp_params_t &p [[buffer(4)]],
-    device float *diag_r [[buffer(5)]],
-    device float *diag_i [[buffer(6)]],
-    uint tgid [[threadgroup_position_in_grid]],
-    uint sg_id [[simdgroup_index_in_threadgroup]],
-    uint sg_count [[simdgroups_per_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]],
-    uint sg_size [[threads_per_simdgroup]])
-{
-    zmxp_laswp_col_sg_impl<bfloat, true>(
-        Cr, Ci, offsets, rows, p, diag_r, diag_i, tgid, sg_id, sg_count, lane, sg_size);
-}
-
-kernel void zmxp_gemm_3m_bf16(
-    device bfloat *A_pack [[buffer(0)]],
-    device bfloat *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_3m_impl<bfloat>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_gemm_4m_bf16(
-    device bfloat *A_pack [[buffer(0)]],
-    device bfloat *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_4m_impl<bfloat>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, p.alpha_ii, p.alpha_ri, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_gemm_dyn_bf16(
-    device bfloat *A_pack [[buffer(0)]],
-    device bfloat *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_dyn_impl<bfloat>(A_pack, B_pack, Cr, Ci, p, sc, tgid);
-}
-
-kernel void zmxp_cherk_3m_bf16(
-    device bfloat *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_3m_impl<bfloat>(L_pack, Cr, Ci, Cr, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_cherk_4m_bf16(
-    device bfloat *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_4m_impl<bfloat>(L_pack, Cr, Ci, Cr, p, p.alpha_rr, p.alpha_ii, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_cherk_dyn_bf16(
-    device bfloat *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_dyn_impl<bfloat>(L_pack, Cr, Ci, Cr, p, sc, tgid);
-}
-
-kernel void zmxp_gemm_1acc_bf16(
-    device bfloat *A_plane [[buffer(0)]],
-    device bfloat *B_plane [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_1acc_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_1acc_dual_impl<bfloat>(A_plane, B_plane, Cr, Ci, p, tgid);
-}
+ZMXP_EXPORT_GEMM_3M(zmxp_gemm_3m_bf16, bfloat, float, bfloat)
+ZMXP_EXPORT_GEMM_4M(zmxp_gemm_4m_bf16, bfloat, float, bfloat)
+ZMXP_EXPORT_GEMM_DYN(zmxp_gemm_dyn_bf16, bfloat, float, bfloat)
+ZMXP_EXPORT_CHERK_3M(zmxp_cherk_3m_bf16, bfloat, bfloat)
+ZMXP_EXPORT_CHERK_4M(zmxp_cherk_4m_bf16, bfloat, bfloat)
+ZMXP_EXPORT_CHERK_DYN(zmxp_cherk_dyn_bf16, bfloat, bfloat)
 
 /* ---- 2-Byte Resident BF16 GEMM & CHERK (0 B TGEM + Split Lean Cond2!) ---- */
-kernel void zmxp_gemm_3m_r16_bf16(
-    device bfloat *A_pack [[buffer(0)]],
-    device bfloat *B_pack [[buffer(1)]],
-    device bfloat *Cr [[buffer(2)]],
-    device bfloat *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_3m_impl<bfloat, bfloat, bfloat>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_gemm_4m_r16_bf16(
-    device bfloat *A_pack [[buffer(0)]],
-    device bfloat *B_pack [[buffer(1)]],
-    device bfloat *Cr [[buffer(2)]],
-    device bfloat *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_4m_impl<bfloat, bfloat, bfloat>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, p.alpha_ii, p.alpha_ri, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_gemm_dyn_r16_bf16(
-    device bfloat *A_pack [[buffer(0)]],
-    device bfloat *B_pack [[buffer(1)]],
-    device bfloat *Cr [[buffer(2)]],
-    device bfloat *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_dyn_impl<bfloat, bfloat, bfloat>(A_pack, B_pack, Cr, Ci, p, sc, tgid);
-}
-
-kernel void zmxp_gemm_3m_cond2_r16_bf16(
-    device bfloat *A_pack [[buffer(0)]],
-    device bfloat *B_pack [[buffer(1)]],
-    device bfloat *Cr [[buffer(2)]],
-    device bfloat *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    device ozaki_zmxp_gpu_scale_t *sc_a [[buffer(5)]],
-    device ozaki_zmxp_gpu_scale_t *sc_b [[buffer(6)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_3m_cond2_impl<bfloat, bfloat, bfloat>(A_pack, B_pack, Cr, Ci, p, sc_a, sc_b, tgid);
-}
-
-kernel void zmxp_gemm_4m_cond2_r16_bf16(
-    device bfloat *A_pack [[buffer(0)]],
-    device bfloat *B_pack [[buffer(1)]],
-    device bfloat *Cr [[buffer(2)]],
-    device bfloat *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    device ozaki_zmxp_gpu_scale_t *sc_a [[buffer(5)]],
-    device ozaki_zmxp_gpu_scale_t *sc_b [[buffer(6)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_4m_cond2_impl<bfloat, bfloat, bfloat>(A_pack, B_pack, Cr, Ci, p, sc_a, sc_b, tgid);
-}
-
-kernel void zmxp_cherk_3m_r16_bf16(
-    device bfloat *L_pack [[buffer(0)]],
-    device bfloat *Cr [[buffer(1)]],
-    device bfloat *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device float *diag_r [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_3m_impl<bfloat, bfloat, bfloat, true>(L_pack, Cr, Ci, diag_r, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_cherk_4m_r16_bf16(
-    device bfloat *L_pack [[buffer(0)]],
-    device bfloat *Cr [[buffer(1)]],
-    device bfloat *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device float *diag_r [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_4m_impl<bfloat, bfloat, bfloat, true>(L_pack, Cr, Ci, diag_r, p, p.alpha_rr, p.alpha_ii, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_cherk_dyn_r16_bf16(
-    device bfloat *L_pack [[buffer(0)]],
-    device bfloat *Cr [[buffer(1)]],
-    device bfloat *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    device float *diag_r [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_dyn_impl<bfloat, bfloat, bfloat, true>(L_pack, Cr, Ci, diag_r, p, sc, tgid);
-}
-
-kernel void zmxp_cherk_3m_cond_r16_bf16(
-    device bfloat *L_pack [[buffer(0)]],
-    device bfloat *Cr [[buffer(1)]],
-    device bfloat *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    device float *diag_r [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_3m_cond_impl<bfloat, bfloat, bfloat, true>(L_pack, Cr, Ci, diag_r, p, sc, tgid);
-}
-
-kernel void zmxp_cherk_4m_cond_r16_bf16(
-    device bfloat *L_pack [[buffer(0)]],
-    device bfloat *Cr [[buffer(1)]],
-    device bfloat *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    device float *diag_r [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_4m_cond_impl<bfloat, bfloat, bfloat, true>(L_pack, Cr, Ci, diag_r, p, sc, tgid);
-}
+ZMXP_EXPORT_GEMM_3M(zmxp_gemm_3m_r16_bf16, bfloat, bfloat, bfloat)
+ZMXP_EXPORT_GEMM_4M(zmxp_gemm_4m_r16_bf16, bfloat, bfloat, bfloat)
+ZMXP_EXPORT_GEMM_RESIDENT_COND2(zmxp_gemm_3m_cond2_r16_bf16, bfloat, zmxp_gemm_3m_cond2_impl)
+ZMXP_EXPORT_GEMM_RESIDENT_COND2(zmxp_gemm_4m_cond2_r16_bf16, bfloat, zmxp_gemm_4m_cond2_impl)
+ZMXP_EXPORT_CHERK_RESIDENT_3M(zmxp_cherk_3m_r16_bf16, bfloat)
+ZMXP_EXPORT_CHERK_RESIDENT_4M(zmxp_cherk_4m_r16_bf16, bfloat)
+ZMXP_EXPORT_CHERK_RESIDENT_DYN(zmxp_cherk_3m_cond_r16_bf16, bfloat, true)
+ZMXP_EXPORT_CHERK_RESIDENT_DYN(zmxp_cherk_4m_cond_r16_bf16, bfloat, false)
 
 #elif ZMXP_ENABLE_FP8
 
@@ -2556,135 +1461,19 @@ kernel void zmxp_cherk_4m_cond_r16_bf16(
  * (future-ready for M6/M7 Neural Accelerators; zero cost on M2/M5 AUTO). */
 #if defined(__HAVE_METAL_FP8_E4M3_FORMAT_TYPE__)
 
-kernel void zmxp_pack_col_trans_fp8(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device uchar *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    zmxp_pack_col_trans_impl<uchar>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, sh_r, sh_i, tgid, tid);
-}
+ZMXP_EXPORT_PACK_TRANS(zmxp_pack_col_trans_fp8, float, uchar)
+ZMXP_EXPORT_PACK_TRANS_DYN(zmxp_pack_col_trans_dyn_fp8,
+    float, uchar, sc->scale_r_down, sc->scale_i_down)
+ZMXP_EXPORT_PACK_COPY(zmxp_pack_col_copy_fp8, float, uchar)
+ZMXP_EXPORT_PACK_COPY_DYN(zmxp_pack_col_copy_dyn_fp8,
+    float, uchar, sc->scale_r_down, sc->scale_i_down)
 
-kernel void zmxp_pack_col_trans_dyn_fp8(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device uchar *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint2 tid [[thread_position_in_threadgroup]])
-{
-    if (sc->bad_flag != 0u) return;
-    threadgroup float sh_r[32][33];
-    threadgroup float sh_i[32][33];
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_trans_impl<uchar>(src_r, src_i, dst, p, sc->scale_r_down, sc->scale_i_down, mode, sh_r, sh_i, tgid, tid);
-}
-
-kernel void zmxp_pack_col_copy_fp8(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device uchar *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    zmxp_pack_col_copy_impl<uchar>(src_r, src_i, dst, p, p.scale_r, p.scale_i, p.mode, gid);
-}
-
-kernel void zmxp_pack_col_copy_dyn_fp8(
-    device const float *src_r [[buffer(0)]],
-    device const float *src_i [[buffer(1)]],
-    device uchar *dst [[buffer(2)]],
-    constant ozaki_zmxp_pack_params_t &p [[buffer(3)]],
-    device const ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 gid [[thread_position_in_grid]])
-{
-    if (sc->bad_flag != 0u) return;
-    const int mode = (sc->use_3m != 0u) ? p.mode : 0;
-    zmxp_pack_col_copy_impl<uchar>(src_r, src_i, dst, p, sc->scale_r_down, sc->scale_i_down, mode, gid);
-}
-
-kernel void zmxp_gemm_3m_fp8(
-    device uchar *A_pack [[buffer(0)]],
-    device uchar *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_3m_impl<metal::metal_fp8_e4m3_format, uchar>(A_pack, B_pack, Cr, Ci, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_gemm_4m_fp8(
-    device uchar *A_pack [[buffer(0)]],
-    device uchar *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_4m_impl<metal::metal_fp8_e4m3_format, uchar>(
-        A_pack, B_pack, Cr, Ci, p, p.alpha_rr, p.alpha_ii, p.alpha_ri, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_gemm_dyn_fp8(
-    device uchar *A_pack [[buffer(0)]],
-    device uchar *B_pack [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(4)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(5)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_dyn_impl<metal::metal_fp8_e4m3_format, uchar>(A_pack, B_pack, Cr, Ci, p, sc, tgid);
-}
-
-kernel void zmxp_cherk_3m_fp8(
-    device uchar *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_3m_impl<metal::metal_fp8_e4m3_format, uchar>(L_pack, Cr, Ci, Cr, p, p.alpha_rr, tgid);
-}
-
-kernel void zmxp_cherk_4m_fp8(
-    device uchar *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_4m_impl<metal::metal_fp8_e4m3_format, uchar>(
-        L_pack, Cr, Ci, Cr, p, p.alpha_rr, p.alpha_ii, p.alpha_ir, tgid);
-}
-
-kernel void zmxp_cherk_dyn_fp8(
-    device uchar *L_pack [[buffer(0)]],
-    device float *Cr [[buffer(1)]],
-    device float *Ci [[buffer(2)]],
-    constant ozaki_zmxp_gemm_params_t &p [[buffer(3)]],
-    device ozaki_zmxp_gpu_scale_t *sc [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_cherk_lower_dyn_impl<metal::metal_fp8_e4m3_format, uchar>(L_pack, Cr, Ci, Cr, p, sc, tgid);
-}
-
-kernel void zmxp_gemm_1acc_fp8(
-    device uchar *A_plane [[buffer(0)]],
-    device uchar *B_plane [[buffer(1)]],
-    device float *Cr [[buffer(2)]],
-    device float *Ci [[buffer(3)]],
-    constant ozaki_zmxp_1acc_params_t &p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]])
-{
-    zmxp_gemm_1acc_dual_impl<metal::metal_fp8_e4m3_format, uchar>(A_plane, B_plane, Cr, Ci, p, tgid);
-}
+ZMXP_EXPORT_GEMM_3M(zmxp_gemm_3m_fp8, uchar, float, metal::metal_fp8_e4m3_format)
+ZMXP_EXPORT_GEMM_4M(zmxp_gemm_4m_fp8, uchar, float, metal::metal_fp8_e4m3_format)
+ZMXP_EXPORT_GEMM_DYN(zmxp_gemm_dyn_fp8, uchar, float, metal::metal_fp8_e4m3_format)
+ZMXP_EXPORT_CHERK_3M(zmxp_cherk_3m_fp8, uchar, metal::metal_fp8_e4m3_format)
+ZMXP_EXPORT_CHERK_4M(zmxp_cherk_4m_fp8, uchar, metal::metal_fp8_e4m3_format)
+ZMXP_EXPORT_CHERK_DYN(zmxp_cherk_dyn_fp8, uchar, metal::metal_fp8_e4m3_format)
 
 #endif /* __HAVE_METAL_FP8_E4M3_FORMAT_TYPE__ */
 #endif

@@ -1,4 +1,5 @@
 #include "ozaki_metal_scaling.h"
+#include "ozaki_metal_compile.h"
 
 #include "../ozaki_scaling.h"
 #include "../ozaki_accu_layout.h"
@@ -118,33 +119,27 @@ struct ozaki_metal_scaling {
     id<MTLBuffer> accu_nu_out;
 };
 
-static id<MTLComputePipelineState> make_scaling_pso(id<MTLDevice> dev, id<MTLLibrary> lib,
-                                                    NSString *name) {
-    id<MTLFunction> fn = [lib newFunctionWithName:name];
-    return fn ? [dev newComputePipelineStateWithFunction:fn error:nil] : nil;
-}
-
 ozaki_metal_scaling *ozaki_metal_scaling_create(id<MTLDevice> dev, id<MTLLibrary> lib) {
     if (!dev || !lib) return nullptr;
     auto *scaling = new (std::nothrow) ozaki_metal_scaling{};
     if (!scaling) return nullptr;
 
     scaling->device = dev;
-    scaling->fast_stats = make_scaling_pso(dev, lib, @"ozaki_fast_scale_stats");
-    scaling->fast_stats_row_u4 = make_scaling_pso(dev, lib, @"ozaki_fast_scale_stats_row_u4");
-    scaling->fast_stats_col_chunked = make_scaling_pso(dev, lib, @"ozaki_fast_scale_stats_col_chunked");
-    scaling->fast_stats_col_reduce = make_scaling_pso(dev, lib, @"ozaki_fast_scale_stats_col_reduce");
-    scaling->fast_finalize = make_scaling_pso(dev, lib, @"ozaki_fast_scale_finalize");
-    scaling->accu_exponents = make_scaling_pso(dev, lib, @"ozaki_accu_scale_exponents");
-    scaling->accu_quantize = make_scaling_pso(dev, lib, @"ozaki_accu_scale_quantize");
-    scaling->accu_add_block = make_scaling_pso(dev, lib, @"ozaki_accu_scale_add_block");
-    scaling->accu_row_max_i32 = make_scaling_pso(dev, lib, @"ozaki_accu_row_max_i32");
-    scaling->accu_row_max_u64 = make_scaling_pso(dev, lib, @"ozaki_accu_row_max_u64");
-    scaling->accu_row_shifts = make_scaling_pso(dev, lib, @"ozaki_accu_row_shifts");
-    scaling->accu_col_chunked_i32 = make_scaling_pso(dev, lib, @"ozaki_accu_col_shifts_chunked_i32");
-    scaling->accu_col_chunked_u64 = make_scaling_pso(dev, lib, @"ozaki_accu_col_shifts_chunked_u64");
-    scaling->accu_col_reduce = make_scaling_pso(dev, lib, @"ozaki_accu_col_reduce");
-    scaling->check_finite = make_scaling_pso(dev, lib, @"ozaki_check_finite_strided");
+    scaling->fast_stats = ozaki_mtl::pipeline(dev, lib, "ozaki_fast_scale_stats");
+    scaling->fast_stats_row_u4 = ozaki_mtl::pipeline(dev, lib, "ozaki_fast_scale_stats_row_u4");
+    scaling->fast_stats_col_chunked = ozaki_mtl::pipeline(dev, lib, "ozaki_fast_scale_stats_col_chunked");
+    scaling->fast_stats_col_reduce = ozaki_mtl::pipeline(dev, lib, "ozaki_fast_scale_stats_col_reduce");
+    scaling->fast_finalize = ozaki_mtl::pipeline(dev, lib, "ozaki_fast_scale_finalize");
+    scaling->accu_exponents = ozaki_mtl::pipeline(dev, lib, "ozaki_accu_scale_exponents");
+    scaling->accu_quantize = ozaki_mtl::pipeline(dev, lib, "ozaki_accu_scale_quantize");
+    scaling->accu_add_block = ozaki_mtl::pipeline(dev, lib, "ozaki_accu_scale_add_block");
+    scaling->accu_row_max_i32 = ozaki_mtl::pipeline(dev, lib, "ozaki_accu_row_max_i32");
+    scaling->accu_row_max_u64 = ozaki_mtl::pipeline(dev, lib, "ozaki_accu_row_max_u64");
+    scaling->accu_row_shifts = ozaki_mtl::pipeline(dev, lib, "ozaki_accu_row_shifts");
+    scaling->accu_col_chunked_i32 = ozaki_mtl::pipeline(dev, lib, "ozaki_accu_col_shifts_chunked_i32");
+    scaling->accu_col_chunked_u64 = ozaki_mtl::pipeline(dev, lib, "ozaki_accu_col_shifts_chunked_u64");
+    scaling->accu_col_reduce = ozaki_mtl::pipeline(dev, lib, "ozaki_accu_col_reduce");
+    scaling->check_finite = ozaki_mtl::pipeline(dev, lib, "ozaki_check_finite_strided");
     return scaling;
 }
 
@@ -275,11 +270,11 @@ static uint32_t choose_col_chunks(const ozaki_metal_scaling *s, const scale_inpu
 }
 
 static bool can_use_row_u4(const ozaki_metal_scaling *s, const scale_input &p,
-                           const ozaki_metal_strided_view &v) {
+                           size_t offset) {
     return p.element_stride == 1u
         && p.element_stride <= p.vector_stride
         && (p.vector_stride & 1u) == 0u
-        && (v.byte_offset & 15u) == 0u
+        && (offset & 15u) == 0u
         && s->fast_stats_row_u4 != nil
         && s->fast_stats_row_u4.maxTotalThreadsPerThreadgroup >= scale_threads;
 }
@@ -429,6 +424,72 @@ static uint32_t finish_fast_scaling_with_terms(
     return host_vectors;
 }
 
+// Geometry and numeric error budget for one operand. Disabled scans still
+// carry their true dimensions for the C0 check and host-side plan.
+struct FastScan {
+    scale_input p;
+    bool row_u4;
+    uint32_t chunks, terms;
+    size_t bytes, partial_bytes;
+
+    enum Source { Scan, Reuse, Fused };
+
+    FastScan(const ozaki_metal_scaling *s, scale_input input, size_t offset,
+             Source source = Scan, uint32_t threads = scale_threads)
+        : p(input), row_u4(source != Reuse && (source == Fused || can_use_row_u4(s, p, offset))),
+          chunks(source == Reuse || row_u4 ? 1u : choose_col_chunks(s, p)),
+          terms(source != Reuse ? compute_fast_lane_terms(p, row_u4, chunks, threads) : 0u),
+          bytes(source != Reuse ? p.vectors * sizeof(fast_scale_stats) : 0u),
+          partial_bytes(chunks > 1 ? chunks * bytes : 0u) {}
+
+    bool reserve_partials(id<MTLDevice> dev, id<MTLBuffer> __strong &buf) const {
+        return !partial_bytes || ensure_scale_buffer(dev, buf, partial_bytes, MTLStorageModePrivate);
+    }
+
+    scale_finalize_input finalize(double budget) const {
+        return make_finalize_input(p.vectors, p.length, terms, budget);
+    }
+};
+
+static bool encode_fast_scans(ozaki_metal_scaling *s, id<MTLCommandBuffer> cb,
+                              const FastScan &a, const ozaki_metal_strided_view &av,
+                              const FastScan &b, const ozaki_metal_strided_view &bv,
+                              const ozaki_metal_strided_view *c) {
+    auto enc = [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
+    if (!enc) return false;
+    if (a.bytes)
+        dispatch_fast_scan_primary(enc, s, av, s->a_scan, s->a_partials, a.p, a.row_u4, a.chunks);
+    dispatch_fast_scan_primary(enc, s, bv, s->b_scan, s->b_partials, b.p, b.row_u4, b.chunks);
+    if (c) dispatch_finite_check(enc, s->check_finite, *c, s->nonfinite_flag, a.p.vectors, b.p.vectors);
+    [enc endEncoding];
+
+    if (a.partial_bytes || b.partial_bytes) {
+        enc = [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
+        if (!enc) return false;
+        if (a.partial_bytes)
+            dispatch_fast_scan_col_reduce(enc, s, s->a_partials, s->a_scan, a.p, a.chunks);
+        if (b.partial_bytes)
+            dispatch_fast_scan_col_reduce(enc, s, s->b_partials, s->b_scan, b.p, b.chunks);
+        [enc endEncoding];
+    }
+    return true;
+}
+
+static const double *host_values(const ozaki_metal_strided_view &v) {
+    return reinterpret_cast<const double *>(static_cast<const uint8_t *>(v.buf.contents) + v.byte_offset);
+}
+
+static size_t scan_bytes(const FastScan &a, const FastScan &b) {
+    return a.bytes + b.bytes + a.partial_bytes + b.partial_bytes;
+}
+
+static ozaki_metal_fast_scale_plan fast_plan(const FastScan &a, const FastScan &b,
+                                              double budget, id<MTLBuffer> flag) {
+    return {true, a.p.vectors, b.p.vectors, a.p.length,
+            a.p.element_stride, a.p.vector_stride, b.p.element_stride, b.p.vector_stride,
+            a.terms, b.terms, budget, scan_bytes(a, b) + sizeof(uint32_t), flag};
+}
+
 static int gpu_fast_shifts(ozaki_metal_scaling *s, id<MTLCommandQueue> queue,
                            const ozaki_metal_strided_view &a_view,
                            const ozaki_metal_strided_view &b_view,
@@ -436,25 +497,17 @@ static int gpu_fast_shifts(ozaki_metal_scaling *s, id<MTLCommandQueue> queue,
                            const scale_input &pa, const scale_input &pb, double log2_budget,
                            int32_t *mu, int32_t *nu, ozaki_metal_scaling_stats *stats,
                            bool reuse_fast_a) {
-    const bool a_u4 = !reuse_fast_a && can_use_row_u4(s, pa, a_view);
-    const bool b_u4 = can_use_row_u4(s, pb, b_view);
-    const uint32_t a_chunks = reuse_fast_a || a_u4 ? 1u : choose_col_chunks(s, pa);
-    const uint32_t b_chunks = b_u4 ? 1u : choose_col_chunks(s, pb);
-    const size_t a_size = reuse_fast_a ? 0 : (size_t)pa.vectors * sizeof(fast_scale_stats);
-    const size_t b_size = (size_t)pb.vectors * sizeof(fast_scale_stats);
-    const size_t a_part_size = (a_chunks > 1u) ? ((size_t)a_chunks * a_size) : 0;
-    const size_t b_part_size = (b_chunks > 1u) ? ((size_t)b_chunks * b_size) : 0;
+    const FastScan a(s, pa, a_view.byte_offset, reuse_fast_a ? FastScan::Reuse : FastScan::Scan);
+    const FastScan b(s, pb, b_view.byte_offset);
     const size_t c_flag_size = opt_c_finite_view ? sizeof(uint32_t) : 0;
     if (!b_view.buf.contents
             || s->fast_stats.maxTotalThreadsPerThreadgroup < scale_threads
             || (!reuse_fast_a &&
                 (!a_view.buf.contents ||
-                 !ensure_scale_buffer(s->device, s->a_scan, a_size, MTLStorageModeShared)))
-            || !ensure_scale_buffer(s->device, s->b_scan, b_size, MTLStorageModeShared)
-            || (a_part_size > 0
-                && !ensure_scale_buffer(s->device, s->a_partials, a_part_size, MTLStorageModePrivate))
-            || (b_part_size > 0
-                && !ensure_scale_buffer(s->device, s->b_partials, b_part_size, MTLStorageModePrivate))
+                 !ensure_scale_buffer(s->device, s->a_scan, a.bytes, MTLStorageModeShared)))
+            || !ensure_scale_buffer(s->device, s->b_scan, b.bytes, MTLStorageModeShared)
+            || !a.reserve_partials(s->device, s->a_partials)
+            || !b.reserve_partials(s->device, s->b_partials)
             || (opt_c_finite_view &&
                 (s->check_finite.maxTotalThreadsPerThreadgroup < scale_2d_threads
                  || !ensure_scale_buffer(s->device, s->nonfinite_flag, sizeof(uint32_t),
@@ -467,35 +520,8 @@ static int gpu_fast_shifts(ozaki_metal_scaling *s, id<MTLCommandQueue> queue,
     }
 
     id<MTLCommandBuffer> cb = [queue commandBuffer];
-    id<MTLComputeCommandEncoder> enc = cb
-        ? [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent] : nil;
-    if (!enc) {
-        return OZAKI_METAL_SCALING_ERROR;
-    }
-    if (!reuse_fast_a) {
-        dispatch_fast_scan_primary(enc, s, a_view, s->a_scan, s->a_partials, pa, a_u4, a_chunks);
-    }
-    dispatch_fast_scan_primary(enc, s, b_view, s->b_scan, s->b_partials, pb, b_u4, b_chunks);
-    if (opt_c_finite_view) {
-        dispatch_finite_check(enc, s->check_finite, *opt_c_finite_view,
-                              s->nonfinite_flag, pa.vectors, pb.vectors);
-    }
-    [enc endEncoding];
-
-    if (a_chunks > 1u || b_chunks > 1u) {
-        id<MTLComputeCommandEncoder> red_enc =
-            [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
-        if (!red_enc) return OZAKI_METAL_SCALING_ERROR;
-        if (a_chunks > 1u) {
-            dispatch_fast_scan_col_reduce(red_enc, s, s->a_partials, s->a_scan, pa, a_chunks);
-        }
-        if (b_chunks > 1u) {
-            dispatch_fast_scan_col_reduce(red_enc, s, s->b_partials, s->b_scan, pb, b_chunks);
-        }
-        [red_enc endEncoding];
-    }
-
-    if (!submit_scale_commands(cb)) {
+    if (!cb || !encode_fast_scans(s, cb, a, a_view, b, b_view, opt_c_finite_view)
+            || !submit_scale_commands(cb)) {
         return OZAKI_METAL_SCALING_ERROR;
     }
 
@@ -514,22 +540,13 @@ static int gpu_fast_shifts(ozaki_metal_scaling *s, id<MTLCommandQueue> queue,
         return OZAKI_METAL_SCALING_NONFINITE;
     }
 
-    uint32_t host_a = 0;
-    if (a_stats) {
-        const auto *a_host = reinterpret_cast<const double *>(
-            static_cast<const uint8_t *>(a_view.buf.contents) + a_view.byte_offset);
-        const uint32_t a_terms = compute_fast_lane_terms(pa, a_u4, a_chunks);
-        host_a = finish_fast_scaling_with_terms(
-            pa.vectors, pa.length, pa.vector_stride, pa.element_stride, a_terms,
-            a_stats, a_host, log2_budget, mu);
-    }
-    const auto *b_host = reinterpret_cast<const double *>(
-        static_cast<const uint8_t *>(b_view.buf.contents) + b_view.byte_offset);
-    const uint32_t b_terms = compute_fast_lane_terms(pb, b_u4, b_chunks);
-    uint32_t host_b = finish_fast_scaling_with_terms(
-        pb.vectors, pb.length, pb.vector_stride, pb.element_stride, b_terms,
-        b_stats, b_host, log2_budget, nu);
-    if (stats) *stats = {a_size + b_size + a_part_size + b_part_size + c_flag_size, host_a + host_b};
+    uint32_t host = 0;
+    if (a_stats)
+        host = finish_fast_scaling_with_terms(pa.vectors, pa.length, pa.vector_stride, pa.element_stride,
+                                               a.terms, a_stats, host_values(a_view), log2_budget, mu);
+    host += finish_fast_scaling_with_terms(pb.vectors, pb.length, pb.vector_stride, pb.element_stride,
+                                           b.terms, b_stats, host_values(b_view), log2_budget, nu);
+    if (stats) *stats = {scan_bytes(a, b) + c_flag_size, host};
     return OZAKI_METAL_SCALING_OK;
 }
 
@@ -563,80 +580,64 @@ int ozaki_metal_encode_fast_shifts_cb(
 
     const scale_input pa = {(uint32_t)M, (uint32_t)K, a_view.elem_stride, a_view.vec_stride, 0, 0};
     const scale_input pb = {(uint32_t)N, (uint32_t)K, b_view.elem_stride, b_view.vec_stride, 0, 0};
-    const bool a_u4 = can_use_row_u4(s, pa, a_view);
-    const bool b_u4 = can_use_row_u4(s, pb, b_view);
-    const uint32_t a_chunks = a_u4 ? 1u : choose_col_chunks(s, pa);
-    const uint32_t b_chunks = b_u4 ? 1u : choose_col_chunks(s, pb);
-
-    const size_t a_size = (size_t)pa.vectors * sizeof(fast_scale_stats);
-    const size_t b_size = (size_t)pb.vectors * sizeof(fast_scale_stats);
-    const size_t a_part_size = (a_chunks > 1u) ? ((size_t)a_chunks * a_size) : 0;
-    const size_t b_part_size = (b_chunks > 1u) ? ((size_t)b_chunks * b_size) : 0;
-
-    if (!ensure_scale_buffer(s->device, s->a_scan, a_size, MTLStorageModeShared)
-            || !ensure_scale_buffer(s->device, s->b_scan, b_size, MTLStorageModeShared)
+    const FastScan a(s, pa, a_view.byte_offset);
+    const FastScan b(s, pb, b_view.byte_offset);
+    if (!ensure_scale_buffer(s->device, s->a_scan, a.bytes, MTLStorageModeShared)
+            || !ensure_scale_buffer(s->device, s->b_scan, b.bytes, MTLStorageModeShared)
             || !ensure_scale_buffer(s->device, s->nonfinite_flag, sizeof(uint32_t),
                                     MTLStorageModeShared)
-            || (a_part_size > 0
-                && !ensure_scale_buffer(s->device, s->a_partials, a_part_size, MTLStorageModePrivate))
-            || (b_part_size > 0
-                && !ensure_scale_buffer(s->device, s->b_partials, b_part_size, MTLStorageModePrivate))
+            || !a.reserve_partials(s->device, s->a_partials)
+            || !b.reserve_partials(s->device, s->b_partials)
             || (opt_c_finite_view && s->check_finite.maxTotalThreadsPerThreadgroup < scale_2d_threads)) {
         return OZAKI_METAL_SCALING_FALLBACK;
     }
 
     *static_cast<uint32_t *>(s->nonfinite_flag.contents) = 0u;
 
-    id<MTLComputeCommandEncoder> scan_enc =
-        [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
-    if (!scan_enc) return OZAKI_METAL_SCALING_ERROR;
-    dispatch_fast_scan_primary(scan_enc, s, a_view, s->a_scan, s->a_partials, pa, a_u4, a_chunks);
-    dispatch_fast_scan_primary(scan_enc, s, b_view, s->b_scan, s->b_partials, pb, b_u4, b_chunks);
-    if (opt_c_finite_view) {
-        dispatch_finite_check(scan_enc, s->check_finite, *opt_c_finite_view,
-                              s->nonfinite_flag, pa.vectors, pb.vectors);
-    }
-    [scan_enc endEncoding];
-
-    if (a_chunks > 1u || b_chunks > 1u) {
-        id<MTLComputeCommandEncoder> red_enc =
-            [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
-        if (!red_enc) return OZAKI_METAL_SCALING_ERROR;
-        if (a_chunks > 1u) {
-            dispatch_fast_scan_col_reduce(red_enc, s, s->a_partials, s->a_scan, pa, a_chunks);
-        }
-        if (b_chunks > 1u) {
-            dispatch_fast_scan_col_reduce(red_enc, s, s->b_partials, s->b_scan, pb, b_chunks);
-        }
-        [red_enc endEncoding];
-    }
-
-    const uint32_t a_terms = compute_fast_lane_terms(pa, a_u4, a_chunks);
-    const uint32_t b_terms = compute_fast_lane_terms(pb, b_u4, b_chunks);
-    const scale_finalize_input fa = make_finalize_input(pa.vectors, pa.length, a_terms, log2_budget);
-    const scale_finalize_input fb = make_finalize_input(pb.vectors, pb.length, b_terms, log2_budget);
-
-    id<MTLComputeCommandEncoder> fin_enc =
-        [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
-    if (!fin_enc) return OZAKI_METAL_SCALING_ERROR;
-    dispatch_fast_finalize(fin_enc, s, s->a_scan, buf_mu, s->nonfinite_flag, fa);
-    dispatch_fast_finalize(fin_enc, s, s->b_scan, buf_nu, s->nonfinite_flag, fb);
-    [fin_enc endEncoding];
-
-    out_plan->valid = true;
-    out_plan->a_vectors = pa.vectors;
-    out_plan->b_vectors = pb.vectors;
-    out_plan->length = pa.length;
-    out_plan->a_elem_stride = pa.element_stride;
-    out_plan->a_vec_stride = pa.vector_stride;
-    out_plan->b_elem_stride = pb.element_stride;
-    out_plan->b_vec_stride = pb.vector_stride;
-    out_plan->a_lane_terms = a_terms;
-    out_plan->b_lane_terms = b_terms;
-    out_plan->log2_budget = log2_budget;
-    out_plan->active_bytes = a_size + b_size + a_part_size + b_part_size + sizeof(uint32_t);
-    out_plan->status_flag = s->nonfinite_flag;
+    if (!encode_fast_scans(s, cb, a, a_view, b, b_view, opt_c_finite_view))
+        return OZAKI_METAL_SCALING_ERROR;
+    auto fin = [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
+    if (!fin) return OZAKI_METAL_SCALING_ERROR;
+    dispatch_fast_finalize(fin, s, s->a_scan, buf_mu, s->nonfinite_flag, a.finalize(log2_budget));
+    dispatch_fast_finalize(fin, s, s->b_scan, buf_nu, s->nonfinite_flag, b.finalize(log2_budget));
+    [fin endEncoding];
+    *out_plan = fast_plan(a, b, log2_budget, s->nonfinite_flag);
     return OZAKI_METAL_SCALING_OK;
+}
+
+static int fast_result(const ozaki_metal_scaling *s, const ozaki_metal_fast_scale_plan &plan,
+                       ozaki_metal_scaling_stats *stats) {
+    if (stats) *stats = {plan.active_bytes, 0};
+    const auto *status = static_cast<const uint32_t *>(plan.status_flag.contents);
+    if (!s || !plan.valid || !status) return OZAKI_METAL_SCALING_ERROR;
+    const uint32_t flag = *status;
+    if (!flag) return OZAKI_METAL_SCALING_OK;
+    return flag & 1u ? OZAKI_METAL_SCALING_NONFINITE : OZAKI_METAL_SCALING_AMBIGUOUS;
+}
+
+// At least one vector was near a floor boundary. Recompute exact shifts
+// before the caller replays encode/GEMM/CRT. A prepared B already has nu.
+static int finish_ambiguous(
+    const ozaki_metal_scaling *s, const ozaki_metal_fast_scale_plan &plan,
+    const double *a_host, const double *b_host, bool b_resolved_on_cpu,
+    int32_t *mu, int32_t *nu, ozaki_metal_scaling_stats *stats) {
+    if (!a_host || !mu || !s->a_scan || !s->a_scan.contents
+            || (!b_resolved_on_cpu && (!b_host || !nu || !s->b_scan || !s->b_scan.contents))) {
+        return OZAKI_METAL_SCALING_ERROR;
+    }
+    const auto *a_stats = static_cast<const fast_scale_stats *>(s->a_scan.contents);
+    const uint32_t host_a = finish_fast_scaling_with_terms(
+        plan.a_vectors, plan.length, plan.a_vec_stride, plan.a_elem_stride,
+        plan.a_lane_terms, a_stats, a_host, plan.log2_budget, mu);
+    uint32_t host_b = 0;
+    if (!b_resolved_on_cpu) {
+        const auto *b_stats = static_cast<const fast_scale_stats *>(s->b_scan.contents);
+        host_b = finish_fast_scaling_with_terms(
+            plan.b_vectors, plan.length, plan.b_vec_stride, plan.b_elem_stride,
+            plan.b_lane_terms, b_stats, b_host, plan.log2_budget, nu);
+    }
+    if (stats) *stats = {plan.active_bytes, host_a + host_b};
+    return OZAKI_METAL_SCALING_AMBIGUOUS;
 }
 
 int ozaki_metal_resolve_fast_shifts_cb(
@@ -646,36 +647,34 @@ int ozaki_metal_resolve_fast_shifts_cb(
     const ozaki_metal_strided_view &b_view,
     int32_t *mu, int32_t *nu,
     ozaki_metal_scaling_stats *stats) {
-    if (stats) *stats = {plan.active_bytes, 0};
-    if (!s || !plan.valid || !plan.status_flag) return OZAKI_METAL_SCALING_ERROR;
-    const uint32_t flag = *static_cast<const uint32_t *>(plan.status_flag.contents);
-    if (flag == 0u) {
-        return OZAKI_METAL_SCALING_OK;
-    }
-    if ((flag & 1u) != 0u) {
-        return OZAKI_METAL_SCALING_NONFINITE;
-    }
-    /* Finite, but >=1 vector was near a floor boundary or exceeded fast margin:
-     * run exact host resolution over GPU stats and replay encode/GEMM/CRT. */
-    if (!mu || !nu
+    const int rc = fast_result(s, plan, stats);
+    if (rc != OZAKI_METAL_SCALING_AMBIGUOUS) return rc;
+    if (a_view.vec_stride != plan.a_vec_stride || a_view.elem_stride != plan.a_elem_stride
+            || b_view.vec_stride != plan.b_vec_stride || b_view.elem_stride != plan.b_elem_stride
             || !valid_strided_view(s->device, a_view, plan.a_vectors, plan.length)
-            || !valid_strided_view(s->device, b_view, plan.b_vectors, plan.length)) {
+            || !valid_strided_view(s->device, b_view, plan.b_vectors, plan.length))
         return OZAKI_METAL_SCALING_ERROR;
-    }
-    const auto *a_stats = static_cast<const fast_scale_stats *>(s->a_scan.contents);
-    const auto *b_stats = static_cast<const fast_scale_stats *>(s->b_scan.contents);
-    const auto *a_host = reinterpret_cast<const double *>(
-        static_cast<const uint8_t *>(a_view.buf.contents) + a_view.byte_offset);
-    const auto *b_host = reinterpret_cast<const double *>(
-        static_cast<const uint8_t *>(b_view.buf.contents) + b_view.byte_offset);
-    const uint32_t host_a = finish_fast_scaling_with_terms(
-        plan.a_vectors, plan.length, plan.a_vec_stride, plan.a_elem_stride,
-        plan.a_lane_terms, a_stats, a_host, plan.log2_budget, mu);
-    const uint32_t host_b = finish_fast_scaling_with_terms(
-        plan.b_vectors, plan.length, plan.b_vec_stride, plan.b_elem_stride,
-        plan.b_lane_terms, b_stats, b_host, plan.log2_budget, nu);
-    if (stats) *stats = {plan.active_bytes, host_a + host_b};
-    return OZAKI_METAL_SCALING_AMBIGUOUS;
+    return finish_ambiguous(s, plan, host_values(a_view), host_values(b_view), false, mu, nu, stats);
+}
+
+static ozaki_mtl_fused_se_params_t fused_params(const FastScan &scan, uint32_t rows_pad,
+                                               uint32_t k_pad, uint32_t moduli, double budget) {
+    const auto f = scan.finalize(budget);
+    ozaki_mtl_fused_se_params_t out{};
+    out.rows = out.total_rows = scan.p.vectors;
+    out.cols = scan.p.length;
+    out.rows_pad = rows_pad;
+    out.cols_pad = k_pad;
+    out.vec_stride = scan.p.vector_stride;
+    out.s = moduli;
+    out.half_budget_int = f.half_budget_int;
+    out.half_budget_frac = f.half_budget_frac;
+    out.inv_one_minus_margin = f.inv_one_minus_margin;
+    out.inv_one_plus_margin = f.inv_one_plus_margin;
+    out.fp32_margin = f.fp32_margin;
+    out.max_norm_square = f.max_norm_square;
+    out.allow_gpu_accept = f.allow_gpu_accept;
+    return out;
 }
 
 int ozaki_metal_prepare_fused_plan(
@@ -697,7 +696,7 @@ int ozaki_metal_prepare_fused_plan(
     if (out_a_scan) *out_a_scan = nil;
     if (out_b_scan) *out_b_scan = nil;
     if (!s || !s->device || !table || !out_plan || !out_fused_a || !out_a_scan
-            || (b_fused_direct && (!out_fused_b || !out_b_scan))
+            || (b_fused_direct && (b_on_cpu || !out_fused_b || !out_b_scan))
             || M <= 0 || N <= 0 || K <= 0 || M_pad < M || N_pad < N || K_pad < K || mod_s <= 0) {
         return OZAKI_METAL_SCALING_FALLBACK;
     }
@@ -711,82 +710,19 @@ int ozaki_metal_prepare_fused_plan(
 
     const scale_input pa = {(uint32_t)M, (uint32_t)K, 1u, a_vec_stride, 0, 0};
     const scale_input pb = {(uint32_t)N, (uint32_t)K, b_elem_stride, b_vec_stride, 0, 0};
-    const uint32_t a_threads = (a_fused_threads > 0u) ? a_fused_threads : scale_threads;
-    const uint32_t a_terms = compute_fast_lane_terms(pa, true, 1u, a_threads);
-    const bool b_row_u4 = b_fused_direct
-        || (!b_on_cpu && pb.element_stride == 1u && pb.element_stride <= pb.vector_stride
-            && (pb.vector_stride & 1u) == 0u && (b_byte_offset & 15u) == 0u
-            && s->fast_stats_row_u4 != nil
-            && s->fast_stats_row_u4.maxTotalThreadsPerThreadgroup >= scale_threads);
-    const uint32_t b_chunks = (b_on_cpu || b_row_u4) ? 1u : choose_col_chunks(s, pb);
-    const uint32_t b_terms = b_on_cpu ? 0u : compute_fast_lane_terms(pb, b_row_u4, b_chunks);
-
-    const size_t a_size = (size_t)pa.vectors * sizeof(fast_scale_stats);
-    const size_t b_size = b_on_cpu ? 0u : ((size_t)pb.vectors * sizeof(fast_scale_stats));
-    const size_t b_part_size = (!b_on_cpu && b_chunks > 1u) ? ((size_t)b_chunks * b_size) : 0u;
-
-    if (!ensure_scale_buffer(s->device, s->a_scan, a_size, MTLStorageModeShared)
-            || !ensure_scale_buffer(s->device, s->nonfinite_flag, sizeof(uint32_t),
-                                    MTLStorageModeShared)
-            || (b_size > 0 && !ensure_scale_buffer(s->device, s->b_scan, b_size, MTLStorageModeShared))
-            || (b_part_size > 0
-                && !ensure_scale_buffer(s->device, s->b_partials, b_part_size, MTLStorageModePrivate))) {
+    const FastScan a(s, pa, 0, FastScan::Fused, a_fused_threads);
+    const auto source = b_on_cpu ? FastScan::Reuse : b_fused_direct ? FastScan::Fused : FastScan::Scan;
+    const FastScan b(s, pb, b_byte_offset, source);
+    if (!ensure_scale_buffer(s->device, s->a_scan, a.bytes, MTLStorageModeShared)
+            || !ensure_scale_buffer(s->device, s->nonfinite_flag, sizeof(uint32_t), MTLStorageModeShared)
+            || (b.bytes && !ensure_scale_buffer(s->device, s->b_scan, b.bytes, MTLStorageModeShared))
+            || !b.reserve_partials(s->device, s->b_partials))
         return OZAKI_METAL_SCALING_FALLBACK;
-    }
-
     *static_cast<uint32_t *>(s->nonfinite_flag.contents) = 0u;
 
-    const scale_finalize_input fa = make_finalize_input(pa.vectors, pa.length, a_terms, log2_budget);
-    out_fused_a->rows = (uint32_t)M;
-    out_fused_a->cols = (uint32_t)K;
-    out_fused_a->rows_pad = (uint32_t)M_pad;
-    out_fused_a->cols_pad = (uint32_t)K_pad;
-    out_fused_a->row_offset = 0u;
-    out_fused_a->total_rows = (uint32_t)M;
-    out_fused_a->vec_stride = a_vec_stride;
-    out_fused_a->s = (uint32_t)mod_s;
-    out_fused_a->half_budget_int = fa.half_budget_int;
-    out_fused_a->half_budget_frac = fa.half_budget_frac;
-    out_fused_a->inv_one_minus_margin = fa.inv_one_minus_margin;
-    out_fused_a->inv_one_plus_margin = fa.inv_one_plus_margin;
-    out_fused_a->fp32_margin = fa.fp32_margin;
-    out_fused_a->max_norm_square = fa.max_norm_square;
-    out_fused_a->allow_gpu_accept = fa.allow_gpu_accept;
-    out_fused_a->pad0 = 0u;
-
-    if (b_fused_direct && out_fused_b) {
-        const scale_finalize_input fb = make_finalize_input(pb.vectors, pb.length, b_terms, log2_budget);
-        out_fused_b->rows = (uint32_t)N;
-        out_fused_b->cols = (uint32_t)K;
-        out_fused_b->rows_pad = (uint32_t)N_pad;
-        out_fused_b->cols_pad = (uint32_t)K_pad;
-        out_fused_b->row_offset = 0u;
-        out_fused_b->total_rows = (uint32_t)N;
-        out_fused_b->vec_stride = b_vec_stride;
-        out_fused_b->s = (uint32_t)mod_s;
-        out_fused_b->half_budget_int = fb.half_budget_int;
-        out_fused_b->half_budget_frac = fb.half_budget_frac;
-        out_fused_b->inv_one_minus_margin = fb.inv_one_minus_margin;
-        out_fused_b->inv_one_plus_margin = fb.inv_one_plus_margin;
-        out_fused_b->fp32_margin = fb.fp32_margin;
-        out_fused_b->max_norm_square = fb.max_norm_square;
-        out_fused_b->allow_gpu_accept = fb.allow_gpu_accept;
-        out_fused_b->pad0 = 0u;
-    }
-
-    out_plan->valid = true;
-    out_plan->a_vectors = pa.vectors;
-    out_plan->b_vectors = pb.vectors;
-    out_plan->length = pa.length;
-    out_plan->a_elem_stride = 1u;
-    out_plan->a_vec_stride = a_vec_stride;
-    out_plan->b_elem_stride = b_elem_stride;
-    out_plan->b_vec_stride = b_vec_stride;
-    out_plan->a_lane_terms = a_terms;
-    out_plan->b_lane_terms = b_terms;
-    out_plan->log2_budget = log2_budget;
-    out_plan->active_bytes = a_size + b_size + b_part_size + sizeof(uint32_t);
-    out_plan->status_flag = s->nonfinite_flag;
+    *out_fused_a = fused_params(a, M_pad, K_pad, mod_s, log2_budget);
+    if (b_fused_direct) *out_fused_b = fused_params(b, N_pad, K_pad, mod_s, log2_budget);
+    *out_plan = fast_plan(a, b, log2_budget, s->nonfinite_flag);
     *out_a_scan = s->a_scan;
     if (out_b_scan && !b_on_cpu) *out_b_scan = s->b_scan;
     return OZAKI_METAL_SCALING_OK;
@@ -798,11 +734,7 @@ int ozaki_metal_encode_fast_b_only_cb(
     const ozaki_metal_strided_view &b_view,
     id<MTLBuffer> buf_nu) {
     if (!s || !s->device || !cb || cb.device != s->device
-            || !plan.valid || !plan.status_flag
-            || plan.status_flag.device != s->device
-            || plan.status_flag.storageMode != MTLStorageModeShared
-            || !plan.status_flag.contents
-            || plan.status_flag.length < sizeof(uint32_t)
+            || !plan.valid || !valid_shared_shift_buf(s->device, plan.status_flag, 1)
             || !valid_strided_view(s->device, b_view, plan.b_vectors, plan.length)
             || b_view.vec_stride != plan.b_vec_stride
             || b_view.elem_stride != plan.b_elem_stride
@@ -812,23 +744,21 @@ int ozaki_metal_encode_fast_b_only_cb(
     const scale_input pb = {
         plan.b_vectors, plan.length, plan.b_elem_stride, plan.b_vec_stride, 0, 0
     };
-    const bool b_u4 = can_use_row_u4(s, pb, b_view);
-    const uint32_t b_chunks = b_u4 ? 1u : choose_col_chunks(s, pb);
-    const size_t b_size = (size_t)plan.b_vectors * sizeof(fast_scale_stats);
-    if (!s->b_scan || s->b_scan.length < b_size
-            || (b_chunks > 1u && (!s->b_partials || s->b_partials.length < (size_t)b_chunks * b_size))) {
+    const FastScan b(s, pb, b_view.byte_offset);
+    // A different byte alignment can change the row kernel and its error bound.
+    if (b.terms != plan.b_lane_terms || !s->b_scan || s->b_scan.length < b.bytes
+            || (b.partial_bytes && (!s->b_partials || s->b_partials.length < b.partial_bytes)))
         return OZAKI_METAL_SCALING_ERROR;
-    }
 
     id<MTLComputeCommandEncoder> scan_enc = [cb computeCommandEncoder];
     if (!scan_enc) return OZAKI_METAL_SCALING_ERROR;
-    dispatch_fast_scan_primary(scan_enc, s, b_view, s->b_scan, s->b_partials, pb, b_u4, b_chunks);
+    dispatch_fast_scan_primary(scan_enc, s, b_view, s->b_scan, s->b_partials, pb, b.row_u4, b.chunks);
     [scan_enc endEncoding];
 
-    if (b_chunks > 1u) {
+    if (b.partial_bytes) {
         id<MTLComputeCommandEncoder> red_enc = [cb computeCommandEncoder];
         if (!red_enc) return OZAKI_METAL_SCALING_ERROR;
-        dispatch_fast_scan_col_reduce(red_enc, s, s->b_partials, s->b_scan, pb, b_chunks);
+        dispatch_fast_scan_col_reduce(red_enc, s, s->b_partials, s->b_scan, pb, b.chunks);
         [red_enc endEncoding];
     }
 
@@ -849,38 +779,13 @@ int ozaki_metal_resolve_fast_shifts_partial(
     bool b_resolved_on_cpu,
     int32_t *mu, int32_t *nu,
     ozaki_metal_scaling_stats *stats) {
-    if (stats) *stats = {plan.active_bytes, 0};
-    if (!s || !s->device || !plan.valid || !plan.status_flag
-            || plan.status_flag.device != s->device
-            || plan.status_flag.storageMode != MTLStorageModeShared
-            || !plan.status_flag.contents
-            || plan.status_flag.length < sizeof(uint32_t)) {
+    if (!s || !s->device || !plan.valid || !valid_shared_shift_buf(s->device, plan.status_flag, 1)) {
+        if (stats) *stats = {plan.active_bytes, 0};
         return OZAKI_METAL_SCALING_ERROR;
     }
-    const uint32_t flag = *static_cast<const uint32_t *>(plan.status_flag.contents);
-    if (flag == 0u) {
-        return OZAKI_METAL_SCALING_OK;
-    }
-    if ((flag & 1u) != 0u) {
-        return OZAKI_METAL_SCALING_NONFINITE;
-    }
-    if (!a_host || !mu || !s->a_scan || !s->a_scan.contents
-            || (!b_resolved_on_cpu && (!b_host || !nu || !s->b_scan || !s->b_scan.contents))) {
-        return OZAKI_METAL_SCALING_ERROR;
-    }
-    const auto *a_stats = static_cast<const fast_scale_stats *>(s->a_scan.contents);
-    const uint32_t host_a = finish_fast_scaling_with_terms(
-        plan.a_vectors, plan.length, plan.a_vec_stride, plan.a_elem_stride,
-        plan.a_lane_terms, a_stats, a_host, plan.log2_budget, mu);
-    uint32_t host_b = 0;
-    if (!b_resolved_on_cpu) {
-        const auto *b_stats = static_cast<const fast_scale_stats *>(s->b_scan.contents);
-        host_b = finish_fast_scaling_with_terms(
-            plan.b_vectors, plan.length, plan.b_vec_stride, plan.b_elem_stride,
-            plan.b_lane_terms, b_stats, b_host, plan.log2_budget, nu);
-    }
-    if (stats) *stats = {plan.active_bytes, host_a + host_b};
-    return OZAKI_METAL_SCALING_AMBIGUOUS;
+    const int rc = fast_result(s, plan, stats);
+    if (rc != OZAKI_METAL_SCALING_AMBIGUOUS) return rc;
+    return finish_ambiguous(s, plan, a_host, b_host, b_resolved_on_cpu, mu, nu, stats);
 }
 
 static void dispatch_accu_quantization(id<MTLComputeCommandEncoder> enc, id<MTLComputePipelineState> pso,
@@ -976,7 +881,7 @@ static int encode_accu_shifts_core(
     scale_input pa, scale_input pb, double log2_budget,
     id<MTLBuffer> buf_mu, id<MTLBuffer> buf_nu,
     size_t extra_active_bytes,
-    ozaki_metal_accu_scale_plan *out_plan) {
+    ozaki_metal_accu_scale_plan *out_plan, uint64_t accu_budget) {
     if (out_plan) *out_plan = {};
     if (!s || !cb || !pso_gemm_raw_block || !buf_mu || !buf_nu || !out_plan
             || sm <= 0 || sn <= 0 || nsg <= 0 || max_safe_k_block < 32
@@ -1027,7 +932,7 @@ static int encode_accu_shifts_core(
 
     const size_t max_buf = (size_t)s->device.maxBufferLength;
     const uint64_t rec_ws = (uint64_t)s->device.recommendedMaxWorkingSetSize;
-    const uint64_t default_budget = (rec_ws > 0ULL) ? ((rec_ws / 4ULL) * 3ULL) : UINT64_MAX;
+    const uint64_t default_budget = std::min<uint64_t>(accu_budget, rec_ws ? rec_ws / 4 * 3 : UINT64_MAX);
     const uint64_t total_accu_bytes =
         (uint64_t)a_scan_size + (uint64_t)b_scan_size + (uint64_t)a_size + (uint64_t)b_size +
         (uint64_t)partial_size + (uint64_t)bound_size + (uint64_t)row_max_size +
@@ -1188,7 +1093,7 @@ int ozaki_metal_encode_accu_scale_single_cb(
     const ozaki_metal_strided_view *opt_c_finite_view,
     const ozaki_moduli_table_t *table,
     id<MTLBuffer> buf_mu, id<MTLBuffer> buf_nu,
-    ozaki_metal_accu_scale_plan *out_plan) {
+    ozaki_metal_accu_scale_plan *out_plan, uint64_t accu_budget) {
     if (out_plan) *out_plan = {};
     if (!s || !cb || !table || !buf_mu || !buf_nu || !out_plan
             || M <= 0 || N <= 0 || K <= 0 || !a_view.buf || !b_view.buf) {
@@ -1211,7 +1116,7 @@ int ozaki_metal_encode_accu_scale_single_cb(
     return encode_accu_shifts_core(
         s, cb, pso_gemm_raw_block, sm, sn, nsg, max_safe_k_block,
         a_view, b_view, opt_c_finite_view, pa, pb, log2_budget,
-        buf_mu, buf_nu, 0u, out_plan);
+        buf_mu, buf_nu, 0u, out_plan, accu_budget);
 }
 
 int ozaki_metal_resolve_accu_shifts_cb(
@@ -1375,9 +1280,11 @@ static int gpu_accu_shifts(ozaki_metal_scaling *s, id<MTLCommandQueue> queue,
                            const ozaki_metal_strided_view &b_view,
                            const ozaki_metal_strided_view *opt_c_finite_view,
                            scale_input pa, scale_input pb, double log2_budget,
-                           int32_t *mu, int32_t *nu, ozaki_metal_scaling_stats *stats) {
+                           int32_t *mu, int32_t *nu, ozaki_metal_scaling_stats *stats,
+                           uint64_t accu_budget) {
     const size_t mu_bytes = (size_t)pa.vectors * sizeof(int32_t);
     const size_t nu_bytes = (size_t)pb.vectors * sizeof(int32_t);
+    if (mu_bytes + nu_bytes > accu_budget) return OZAKI_METAL_SCALING_FALLBACK;
     if (!ensure_scale_buffer(s->device, s->accu_mu_out, mu_bytes, MTLStorageModeShared)
             || !ensure_scale_buffer(s->device, s->accu_nu_out, nu_bytes, MTLStorageModeShared)) {
         ozaki_metal_scaling_trim(s);
@@ -1391,7 +1298,7 @@ static int gpu_accu_shifts(ozaki_metal_scaling *s, id<MTLCommandQueue> queue,
     const int enc_rc = encode_accu_shifts_core(
         s, cb, pso_gemm_raw_block, sm, sn, nsg, max_safe_k_block,
         a_view, b_view, opt_c_finite_view, pa, pb, log2_budget,
-        s->accu_mu_out, s->accu_nu_out, mu_bytes + nu_bytes, &plan);
+        s->accu_mu_out, s->accu_nu_out, mu_bytes + nu_bytes, &plan, accu_budget);
     if (enc_rc != OZAKI_METAL_SCALING_OK) {
         return enc_rc;
     }
@@ -1419,7 +1326,8 @@ int ozaki_metal_gpu_shifts_strided(
     const ozaki_metal_strided_view &b_view,
     const ozaki_metal_strided_view *opt_c_finite_view,
     const ozaki_moduli_table_t *table, ozaki_scale_mode_t mode,
-    int32_t *mu, int32_t *nu, ozaki_metal_scaling_stats *stats, bool reuse_fast_a) {
+    int32_t *mu, int32_t *nu, ozaki_metal_scaling_stats *stats, bool reuse_fast_a,
+    uint64_t accu_budget) {
     if (stats) *stats = {};
     if (!scaling || !queue || !table || !mu || !nu || M <= 0 || N <= 0 || K <= 0
             || !a_view.buf || !b_view.buf) {
@@ -1439,25 +1347,8 @@ int ozaki_metal_gpu_shifts_strided(
     scale_input pb = {(uint32_t)N, (uint32_t)K, b_view.elem_stride, b_view.vec_stride, 0, 0};
     if (mode == OZAKI_SCALE_ACCU) {
         return gpu_accu_shifts(scaling, queue, pso_gemm_raw_block, sm, sn, nsg, max_safe_k_block,
-                               a_view, b_view, opt_c_finite_view, pa, pb, log2_budget, mu, nu, stats);
+                               a_view, b_view, opt_c_finite_view, pa, pb, log2_budget, mu, nu, stats, accu_budget);
     }
     return gpu_fast_shifts(scaling, queue, a_view, b_view, opt_c_finite_view,
                            pa, pb, log2_budget, mu, nu, stats, reuse_fast_a);
-}
-
-int ozaki_metal_gpu_shifts(ozaki_metal_scaling *scaling, id<MTLCommandQueue> queue,
-                           id<MTLComputePipelineState> pso_gemm_raw_block,
-                           int sm, int sn, int nsg, int max_safe_k_block,
-                           int M, int N, int K, id<MTLBuffer> a_f64, id<MTLBuffer> b_f64,
-                           const ozaki_moduli_table_t *table, ozaki_scale_mode_t mode,
-                           int32_t *mu, int32_t *nu, ozaki_metal_scaling_stats *stats) {
-    if (M <= 0 || N <= 0 || K <= 0 || !a_f64 || !b_f64) {
-        if (stats) *stats = {};
-        return OZAKI_METAL_SCALING_FALLBACK;
-    }
-    const ozaki_metal_strided_view a_view = {a_f64, 0, (uint32_t)K, 1u};
-    const ozaki_metal_strided_view b_view = {b_f64, 0, 1u, (uint32_t)N};
-    return ozaki_metal_gpu_shifts_strided(
-        scaling, queue, pso_gemm_raw_block, sm, sn, nsg, max_safe_k_block,
-        M, N, K, a_view, b_view, nullptr, table, mode, mu, nu, stats);
 }

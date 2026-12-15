@@ -1,8 +1,4 @@
-#include "ozaki.h"
-
-#include <math.h>
-#include <string.h>
-
+#include "ozaki_limbs.h"
 /* Pairwise coprime moduli <= 256:
  * First 16 match Eq.(19) of Ozaki, Uchino, Imamura (arXiv:2504.08009v2).
  * Extended up to s = 24 with the next largest primes pairwise coprime to 1..16. */
@@ -42,128 +38,6 @@ static uint16_t modinv_u32(uint32_t a, uint32_t m) {
     return (uint16_t)t;
 }
 
-static int trim_limbs(const uint16_t *a, int n) {
-    while (n > 0 && a[n - 1] == 0) {
-        n--;
-    }
-    return n;
-}
-
-int ozaki_limbs_cmp(const uint16_t *a, int na, const uint16_t *b, int nb) {
-    na = trim_limbs(a, na);
-    nb = trim_limbs(b, nb);
-    if (na != nb) {
-        return (na < nb) ? -1 : 1;
-    }
-    for (int i = na - 1; i >= 0; i--) {
-        if (a[i] != b[i]) {
-            return (a[i] < b[i]) ? -1 : 1;
-        }
-    }
-    return 0;
-}
-
-void ozaki_limbs_add(const uint16_t *a, int na, const uint16_t *b, int nb, uint16_t *out, int *nout) {
-    int maxn = (na > nb) ? na : nb;
-    uint32_t carry = 0U;
-    uint16_t tmp[OZAKI_MAX_LIMBS * 2];
-    int k = 0;
-    for (; k < maxn && k < OZAKI_MAX_LIMBS * 2; k++) {
-        uint32_t av = (k < na) ? (uint32_t)a[k] : 0U;
-        uint32_t bv = (k < nb) ? (uint32_t)b[k] : 0U;
-        uint32_t sum = av + bv + carry;
-        tmp[k] = (uint16_t)(sum & 0xFFFFU);
-        carry = sum >> 16;
-    }
-    if (carry != 0U && k < OZAKI_MAX_LIMBS * 2) {
-        tmp[k++] = (uint16_t)carry;
-    }
-    int used = trim_limbs(tmp, k);
-    for (int i = 0; i < used; i++) {
-        out[i] = tmp[i];
-    }
-    *nout = used;
-}
-
-void ozaki_limbs_sub(const uint16_t *a, int na, const uint16_t *b, int nb, uint16_t *out, int *nout) {
-    uint32_t borrow = 0U;
-    uint16_t tmp[OZAKI_MAX_LIMBS * 2];
-    int limit = (na < OZAKI_MAX_LIMBS * 2) ? na : (OZAKI_MAX_LIMBS * 2);
-    if (limit < 0) limit = 0;
-    for (int k = 0; k < limit; k++) {
-        uint32_t av = (uint32_t)a[k];
-        uint32_t bv = (k < nb) ? (uint32_t)b[k] : 0U;
-        uint32_t sub = bv + borrow;
-        if (av >= sub) {
-            tmp[k] = (uint16_t)(av - sub);
-            borrow = 0U;
-        } else {
-            tmp[k] = (uint16_t)((av + 0x10000U) - sub);
-            borrow = 1U;
-        }
-    }
-    int used = trim_limbs(tmp, limit);
-    for (int i = 0; i < used; i++) {
-        out[i] = tmp[i];
-    }
-    *nout = used;
-}
-
-void ozaki_limbs_mul(const uint16_t *a, int na, const uint16_t *b, int nb, uint16_t *out, int *nout) {
-    na = trim_limbs(a, na);
-    nb = trim_limbs(b, nb);
-    if (na == 0 || nb == 0) {
-        *nout = 0;
-        return;
-    }
-    uint16_t tmp[OZAKI_MAX_LIMBS * 2];
-    memset(tmp, 0, sizeof(tmp));
-    int max_out = na + nb;
-    if (max_out > OZAKI_MAX_LIMBS * 2) {
-        max_out = OZAKI_MAX_LIMBS * 2;
-    }
-    for (int i = 0; i < na; i++) {
-        uint32_t carry = 0U;
-        uint32_t av = (uint32_t)a[i];
-        for (int j = 0; j < nb && (i + j) < max_out; j++) {
-            uint32_t prod = av * (uint32_t)b[j] + (uint32_t)tmp[i + j] + carry;
-            tmp[i + j] = (uint16_t)(prod & 0xFFFFU);
-            carry = prod >> 16;
-        }
-        if ((i + nb) < max_out) {
-            tmp[i + nb] = (uint16_t)(tmp[i + nb] + carry);
-        }
-    }
-    int used = trim_limbs(tmp, max_out);
-    for (int i = 0; i < used; i++) {
-        out[i] = tmp[i];
-    }
-    *nout = used;
-}
-
-static void limbs_mul_u16(const uint16_t *a, int na, uint16_t k, uint16_t *out, int *nout) {
-    if (na == 0 || k == 0) {
-        *nout = 0;
-        return;
-    }
-    uint16_t tmp[OZAKI_MAX_LIMBS];
-    uint32_t carry = 0U;
-    int i = 0;
-    for (; i < na && i < OZAKI_MAX_LIMBS; i++) {
-        uint32_t prod = (uint32_t)a[i] * (uint32_t)k + carry;
-        tmp[i] = (uint16_t)(prod & 0xFFFFU);
-        carry = prod >> 16;
-    }
-    if (carry != 0U && i < OZAKI_MAX_LIMBS) {
-        tmp[i++] = (uint16_t)carry;
-    }
-    int used = trim_limbs(tmp, i);
-    for (int j = 0; j < used; j++) {
-        out[j] = tmp[j];
-    }
-    *nout = used;
-}
-
 static void limbs_divmod_u16(const uint16_t *a, int na, uint16_t d, uint16_t *q, int *nq, uint16_t *rem_out) {
     uint16_t tmp[OZAKI_MAX_LIMBS];
     uint32_t rem = 0U;
@@ -181,24 +55,6 @@ static void limbs_divmod_u16(const uint16_t *a, int na, uint16_t d, uint16_t *q,
     }
     if (rem_out != NULL) {
         *rem_out = (uint16_t)rem;
-    }
-}
-
-static void compute_fixed_mod1_weight(uint32_t y, uint32_t m, int words, uint32_t *out) {
-    uint32_t rem = y % m;
-    for (int i = words - 1; i >= 0; i--) {
-        uint64_t num = ((uint64_t)rem) << 32;
-        out[i] = (uint32_t)(num / m);
-        rem = (uint32_t)(num % m);
-    }
-    /* Round to nearest: if 2 * rem >= m, add 1 mod 2^(32*words) */
-    if ((uint64_t)rem * 2ULL >= (uint64_t)m) {
-        uint64_t carry = 1ULL;
-        for (int i = 0; i < words; i++) {
-            uint64_t v = (uint64_t)out[i] + carry;
-            out[i] = (uint32_t)(v & 0xFFFFFFFFULL);
-            carry = v >> 32;
-        }
     }
 }
 
@@ -263,14 +119,6 @@ int ozaki_init_custom_moduli_table(int s, const uint16_t *moduli, ozaki_moduli_t
 
         double w_exact = (double)yi / (double)out->m[i];
         out->q_weight_f32[i] = (float)w_exact;
-
-        float hi = (float)w_exact;
-        float lo = (float)(w_exact - (double)hi);
-        out->df32_w_hi[i] = hi;
-        out->df32_w_lo[i] = lo;
-
-        compute_fixed_mod1_weight(yi, out->m[i], 3, out->fixed96_w[i]);
-        compute_fixed_mod1_weight(yi, out->m[i], 4, out->fixed128_w[i]);
     }
     return 0;
 }
@@ -284,29 +132,6 @@ int ozaki_init_moduli_table(int s, ozaki_moduli_table_t *out) {
         out->custom = 0;
     }
     return rc;
-}
-
-int ozaki_fixed_mod1_is_exact_safe(const ozaki_moduli_table_t *tbl, int words) {
-    if (!tbl || (words != 3 && words != 4) || tbl->s <= 0 || tbl->s > OZAKI_MAX_MODULI) {
-        return 0;
-    }
-    uint32_t sum_m1 = 0U;
-    for (int t = 0; t < tbl->s; t++) {
-        if (tbl->m[t] > 1U) {
-            sum_m1 += (uint32_t)(tbl->m[t] - 1U);
-        }
-    }
-    uint16_t sum_limbs[2] = {(uint16_t)(sum_m1 & 0xFFFFU), (uint16_t)(sum_m1 >> 16)};
-    int n_sum = (sum_limbs[1] != 0U) ? 2 : ((sum_limbs[0] != 0U) ? 1 : 0);
-    if (n_sum == 0 || tbl->M_nlimbs == 0) {
-        return 1;
-    }
-    uint16_t bound[OZAKI_MAX_LIMBS * 2];
-    int n_bound = 0;
-    ozaki_limbs_mul(tbl->M_limbs, tbl->M_nlimbs, sum_limbs, n_sum, bound, &n_bound);
-    /* Exact integer recovery requires M * sum_t(m_t - 1) < 2^(32 * words),
-     * equivalently bit-width <= 32 * words (<= 2 * words base-2^16 limbs). */
-    return (n_bound <= words * 2) ? 1 : 0;
 }
 
 uint8_t ozaki_barrett_mod_i32(int32_t x, uint16_t m, uint64_t recip) {

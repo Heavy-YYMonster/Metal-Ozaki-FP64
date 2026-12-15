@@ -1,6 +1,6 @@
 # Metal-Ozaki-FP64 Same-Snapshot Performance & Roofline Archive (Apple M5 Pro & M2, `v1.0.0`)
 
-> Commit IDs in this archive refer to the private development history; the public release corresponding to the arXiv v1 manuscript is tagged `paper-v1`.
+> The code for the arXiv v1 paper is tagged `paper-v1`.
 >
 > **Archive Scope**: Consolidated, reproducible hardware characterization, accuracy verification, matched CPU baselines, and adaptive precision solver evaluation on **Apple M5 Pro (Apple10)** with dual-machine bit-exactness verification on **Apple M2 (Apple8)**.
 > **Unified Code Snapshot**: Release baseline **`phase4-m5-snapshot`** (`phase4-m5-snapshot`, tree `phase4-m5-tree`, macOS `27.3 / 26C5056a`, SDK `27.2`, Apple LLVM `21.0.0`).

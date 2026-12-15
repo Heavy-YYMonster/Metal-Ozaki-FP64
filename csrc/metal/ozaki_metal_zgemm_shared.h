@@ -178,6 +178,8 @@ typedef struct {
     uint32_t pad0;
 } ozaki_mtl_z4m_epilogue_params_t;
 
+/* The separately compiled low-s 2M shaders do not expose the 4M ZHERK entry. */
+#if !defined(__METAL_VERSION__) || !defined(OZAKI_Z2M_CRT_LOW_S)
 typedef struct {
     uint32_t N;
     uint32_t c_row_stride;
@@ -190,8 +192,98 @@ typedef struct {
     uint32_t flags;        /* bit0=has_re, bit1=has_im */
     uint32_t pad0;
 } ozaki_mtl_z4m_zherk_epilogue_params_t;
+#endif
 
 #if defined(__cplusplus) || defined(__METAL_VERSION__)
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_scale_stats_t, exponent) == 0, "scale_stats.exponent offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_scale_stats_t, norm_square) == 4, "scale_stats.norm_square offset");
+
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_moduli_buf_t, m) == 0, "moduli_buf.m offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_moduli_buf_t, r) == 88, "moduli_buf.r offset");
+
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, rows) == 0, "encode_params.rows offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, cols) == 4, "encode_params.cols offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, rows_pad) == 8, "encode_params.rows_pad offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, cols_pad) == 12, "encode_params.cols_pad offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, s) == 16, "encode_params.s offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, conj_flag) == 20, "encode_params.conj_flag offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, vec_stride) == 24, "encode_params.vec_stride offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, elem_stride) == 28, "encode_params.elem_stride offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, imbalance_delta_bits) == 32, "encode_params.imbalance_delta_bits offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, row_offset) == 36, "encode_params.row_offset offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, total_rows) == 40, "encode_params.total_rows offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_encode_params_t, pad0) == 44, "encode_params.pad0 offset");
+
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, rows) == 0, "fused_se.rows offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, cols) == 4, "fused_se.cols offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, rows_pad) == 8, "fused_se.rows_pad offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, cols_pad) == 12, "fused_se.cols_pad offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, s) == 16, "fused_se.s offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, conj_flag) == 20, "fused_se.conj_flag offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, vec_stride) == 24, "fused_se.vec_stride offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, elem_stride) == 28, "fused_se.elem_stride offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, imbalance_delta_bits) == 32, "fused_se.imbalance_delta_bits offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, row_offset) == 36, "fused_se.row_offset offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, total_rows) == 40, "fused_se.total_rows offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, allow_gpu_accept) == 44, "fused_se.allow_gpu_accept offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, half_budget_int) == 48, "fused_se.half_budget_int offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, half_budget_frac) == 52, "fused_se.half_budget_frac offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, inv_one_minus_margin) == 56, "fused_se.inv_one_minus_margin offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, inv_one_plus_margin) == 60, "fused_se.inv_one_plus_margin offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, fp32_margin) == 64, "fused_se.fp32_margin offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, max_norm_square) == 68, "fused_se.max_norm_square offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, pad0) == 72, "fused_se.pad0 offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_fused_se_params_t, pad1) == 76, "fused_se.pad1 offset");
+
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_finite_params_t, rows) == 0, "finite_params.rows offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_finite_params_t, cols) == 4, "finite_params.cols offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_finite_params_t, row_stride) == 8, "finite_params.row_stride offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_finite_params_t, col_stride) == 12, "finite_params.col_stride offset");
+
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, s) == 0, "crt_params.s offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, M) == 4, "crt_params.M offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, N) == 8, "crt_params.N offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, M_nlimbs) == 12, "crt_params.M_nlimbs offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, M_half_nlimbs) == 16, "crt_params.M_half_nlimbs offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, pad0) == 20, "crt_params.pad0 offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, m) == 24, "crt_params.m offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, inv2) == 112, "crt_params.inv2 offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, inv2r) == 200, "crt_params.inv2r offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, q_weight_f32) == 288, "crt_params.q_weight_f32 offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, M_limbs) == 376, "crt_params.M_limbs offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, M_half_limbs) == 408, "crt_params.M_half_limbs offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, Mi_yi_limbs) == 440, "crt_params.Mi_yi_limbs offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_crt_params_t, Mi_yi_nlimbs) == 1144, "crt_params.Mi_yi_nlimbs offset");
+
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, alpha_re_kind) == 0, "epilogue.alpha_re_kind offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, alpha_re_sign) == 4, "epilogue.alpha_re_sign offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, alpha_re_exp2) == 8, "epilogue.alpha_re_exp2 offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, alpha_re_nlimbs) == 12, "epilogue.alpha_re_nlimbs offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, alpha_re_limbs) == 16, "epilogue.alpha_re_limbs offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, alpha_im_kind) == 24, "epilogue.alpha_im_kind offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, alpha_im_sign) == 28, "epilogue.alpha_im_sign offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, alpha_im_exp2) == 32, "epilogue.alpha_im_exp2 offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, alpha_im_nlimbs) == 36, "epilogue.alpha_im_nlimbs offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, alpha_im_limbs) == 40, "epilogue.alpha_im_limbs offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, beta_kind) == 48, "epilogue.beta_kind offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, pad0) == 52, "epilogue.pad0 offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, beta_re_lo) == 56, "epilogue.beta_re_lo offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, beta_re_hi) == 60, "epilogue.beta_re_hi offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, beta_im_lo) == 64, "epilogue.beta_im_lo offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, beta_im_hi) == 68, "epilogue.beta_im_hi offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, c_row_stride) == 72, "epilogue.c_row_stride offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_epilogue_t, c_col_stride) == 76, "epilogue.c_col_stride offset");
+
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_col_partial_t, peak) == 0, "col_partial.peak offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_col_partial_t, peak_re) == 4, "col_partial.peak_re offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_col_partial_t, peak_im) == 8, "col_partial.peak_im offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_col_partial_t, norm_square) == 12, "col_partial.norm_square offset");
+
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_col_chunk_params_t, vectors) == 0, "col_chunk.vectors offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_col_chunk_params_t, chunks) == 20, "col_chunk.chunks offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_col_reduce_params_t, vectors) == 0, "col_reduce.vectors offset");
+static_assert(__builtin_offsetof(ozaki_mtl_z2m_col_reduce_params_t, max_norm_square) == 36, "col_reduce.max_norm_square offset");
+
 static_assert(sizeof(ozaki_mtl_z2m_scale_stats_t) == 8, "ozaki_mtl_z2m_scale_stats_t size mismatch");
 static_assert(sizeof(ozaki_mtl_z2m_moduli_buf_t) == 176, "ozaki_mtl_z2m_moduli_buf_t size mismatch");
 static_assert(sizeof(ozaki_mtl_z2m_encode_params_t) == 48, "ozaki_mtl_z2m_encode_params_t size mismatch");
@@ -204,7 +296,9 @@ static_assert(sizeof(ozaki_mtl_z2m_col_chunk_params_t) == 32, "ozaki_mtl_z2m_col
 static_assert(sizeof(ozaki_mtl_z2m_col_reduce_params_t) == 48, "ozaki_mtl_z2m_col_reduce_params_t size mismatch");
 static_assert(sizeof(ozaki_mtl_z4m_deint_params_t) == 32, "ozaki_mtl_z4m_deint_params_t size mismatch");
 static_assert(sizeof(ozaki_mtl_z4m_epilogue_params_t) == 64, "ozaki_mtl_z4m_epilogue_params_t size mismatch");
+#if !defined(__METAL_VERSION__) || !defined(OZAKI_Z2M_CRT_LOW_S)
 static_assert(sizeof(ozaki_mtl_z4m_zherk_epilogue_params_t) == 40, "ozaki_mtl_z4m_zherk_epilogue_params_t size mismatch");
+#endif
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(ozaki_mtl_z2m_scale_stats_t) == 8, "ozaki_mtl_z2m_scale_stats_t size mismatch");
 _Static_assert(sizeof(ozaki_mtl_z2m_moduli_buf_t) == 176, "ozaki_mtl_z2m_moduli_buf_t size mismatch");
@@ -220,124 +314,5 @@ _Static_assert(sizeof(ozaki_mtl_z4m_deint_params_t) == 32, "ozaki_mtl_z4m_deint_
 _Static_assert(sizeof(ozaki_mtl_z4m_epilogue_params_t) == 64, "ozaki_mtl_z4m_epilogue_params_t size mismatch");
 _Static_assert(sizeof(ozaki_mtl_z4m_zherk_epilogue_params_t) == 40, "ozaki_mtl_z4m_zherk_epilogue_params_t size mismatch");
 #endif
-
-#if !defined(__METAL_VERSION__) && defined(__OBJC__) && defined(__cplusplus)
-#import <Metal/Metal.h>
-#include <mutex>
-#include "ozaki_zgemm.h"
-#include "ozaki_metal_internal.h"
-
-/* Positive sentinel returned by internal complex buffer/ZHERK entry points when an active
- * operand is non-finite before any write to C (C is guaranteed 100% untouched). */
-enum {
-    OZAKI_METAL_ZHERK_UNTOUCHED_NONFINITE = 1,
-};
-
-struct ozaki_metal_zgemm_async_job;
-
-struct OzakiMetalZL21Encoding {
-    id<MTLBuffer> source = nil;
-    size_t byte_offset = 0;
-    uint32_t vec_stride = 0;
-    uint32_t elem_stride = 0;
-    int rows = 0;
-    int k = 0;
-    int rows_pad = 0;
-    int k_pad = 0;
-    int s = 0;
-    int tile_m = 0;
-    int tile_n = 0;
-    int tile_sg = 0;
-    int k_block = 0;
-    bool conj = false;
-    bool valid = false;
-};
-
-/* Pre-bound shared MTLBuffer entry for complex ZGEMM (zero-copy submatrix views,
- * optional c_known_finite to skip redundant C finiteness scans, and 1-bit out_c_nonfinite
- * CRT overflow tracking). Returns 0 on success, OZAKI_METAL_ZHERK_UNTOUCHED_NONFINITE (1)
- * if active operand is non-finite leaving C untouched, <0 on error. */
-int ozaki_metal_zgemm_blas_buffers_sync(
-    ozaki_metal_ctx_t *ctx,
-    int order, int trans_a, int trans_b,
-    int M, int N, int K,
-    ozaki_complex64_t alpha, ozaki_metal_buf_view A, ozaki_metal_buf_view B,
-    ozaki_complex64_t beta, ozaki_metal_buf_view C,
-    const ozaki_metal_zgemm_options_t *options,
-    ozaki_metal_zgemm_info_t *out_info,
-    bool c_known_finite = false,
-    bool *out_c_nonfinite = nullptr);
-
-/* Native Lower-Triangular Hermitian Rank-K update on pre-bound shared MTLBuffers (ColMajor):
- *   lower(C) <- alpha * L * L^H + beta * lower(C)
- * Encodes L ONCE (unconjugated), runs single s-plane MPP INT8 GEMM (50% fewer FLOPs vs full
- * 2M ZGEMM, 50% smaller C_rem buffer), and applies compact upper-tri 16x16 tiled CRT writeback
- * (ColMajor lower == RowMajor upper) preserving strict upper(C) bit-for-bit and diag.im on beta=1.
- * Automatically falls back to exact lower-only 4M on imbalance when zgemm_algo == AUTO.
- * Returns 0 on success, OZAKI_METAL_ZHERK_UNTOUCHED_NONFINITE (1) on pre-write non-finite, <0 on error. */
-int ozaki_metal_zherk_buffers_sync(
-    ozaki_metal_ctx_t *ctx,
-    int N, int K,
-    double alpha, ozaki_metal_buf_view L,
-    double beta, ozaki_metal_buf_view C,
-    const ozaki_metal_zgemm_options_t *options,
-    ozaki_metal_zgemm_info_t *out_info,
-    bool c_known_finite = false,
-    bool *out_c_nonfinite = nullptr);
-
-/* Wait for an asynchronously submitted complex ZGEMM job, resolving deferred FAST scale
- * / 2M->4M fallback if needed, populating out_info and out_c_nonfinite, and releasing the
- * job handle. Returns 0 on success, OZAKI_METAL_ZHERK_UNTOUCHED_NONFINITE (1) on non-finite, <0 on error. */
-int ozaki_metal_zgemm_async_wait_ex(
-    struct ozaki_metal_zgemm_async_job *job,
-    ozaki_metal_zgemm_info_t *out_info,
-    bool *out_c_nonfinite = nullptr);
-
-/* Guarded L21 reuse lease across ZPOTRF (RP -> RR ZHERK) and ZGETRF (A_strip -> A_right).
- * Encodes L21 ONCE in update_strip into st->buf_B_mod + st->buf_nu (via RowMajor C^T transpose),
- * holds ZgemmMetalState::mutex until update_rr / submit_right consumes it (or releases cleanly
- * on destruction / imbalance / error). Zero deadlock with CPU panel/TRSM threads. */
-class OzakiMetalZL21Lease {
-public:
-    explicit OzakiMetalZL21Lease(ozaki_metal_ctx_t *ctx) : ctx_(ctx) {}
-    OzakiMetalZL21Lease(const OzakiMetalZL21Lease &) = delete;
-    OzakiMetalZL21Lease &operator=(const OzakiMetalZL21Lease &) = delete;
-
-    /* ColMajor strip update: C(m, n) -= L21(m, k) * op_B(k, n), caching encoded L21 in buf_B_mod.
-     * trans_b is OZAKI_CONJ_TRANS for ZPOTRF RP (L21_r * L21_p^H) or OZAKI_NO_TRANS for ZGETRF (L21 * U12). */
-    int update_strip(
-        int trans_b, int m, int n, int k,
-        ozaki_metal_buf_view L21, ozaki_metal_buf_view B, ozaki_metal_buf_view C,
-        const ozaki_metal_zgemm_options_t *options,
-        ozaki_metal_zgemm_info_t *out_info,
-        bool allow_reuse,
-        bool c_known_finite = false,
-        bool *out_c_nonfinite = nullptr);
-
-    /* ColMajor lower ZHERK: lower(C(r, r)) -= L21(r, k) * L21(r, k)^H, reusing cached L21! */
-    int update_rr(
-        int r, int k,
-        ozaki_metal_buf_view L21, ozaki_metal_buf_view C,
-        const ozaki_metal_zgemm_options_t *options,
-        ozaki_metal_zgemm_info_t *out_info,
-        bool c_known_finite = false,
-        bool *out_c_nonfinite = nullptr);
-
-    /* ColMajor async right update for ZGETRF: C(m, n) -= L21(m, k) * U12(k, n), reusing cached L21!
-     * Submits GPU CB asynchronously (zero pre-commit stall) and returns immediately so caller can
-     * overlap CPU next-panel factorization before calling ozaki_metal_zgemm_async_wait_ex. */
-    int submit_right_async(
-        int m, int n, int k,
-        ozaki_metal_buf_view L21, ozaki_metal_buf_view U12, ozaki_metal_buf_view C,
-        const ozaki_metal_zgemm_options_t *options,
-        struct ozaki_metal_zgemm_async_job **out_job,
-        bool c_known_finite = false);
-
-private:
-    ozaki_metal_ctx_t *ctx_;
-    std::unique_lock<std::mutex> lock_;
-    OzakiMetalZL21Encoding encoding_;
-};
-#endif /* !__METAL_VERSION__ && __OBJC__ && __cplusplus */
 
 #endif /* OZAKI_METAL_ZGEMM_SHARED_H */

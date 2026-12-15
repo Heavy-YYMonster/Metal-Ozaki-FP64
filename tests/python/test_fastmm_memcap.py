@@ -9,22 +9,9 @@ import os
 import numpy as np
 import pytest
 
-from metal_ozaki import fastmm, metal
+from metal_ozaki import _abi as abi, linalg
 
-
-@pytest.fixture(scope="module")
-def metal_ctx():
-    try:
-        lib = metal.metal_lib()
-    except (FileNotFoundError, OSError) as exc:
-        pytest.skip(str(exc))
-    if not lib.ozaki_metal_is_available() or not all(
-        hasattr(lib, name)
-        for name in ("ozaki_metal_dgemm_fastmm", "ozaki_metal_zgemm_2m_fastmm")
-    ):
-        pytest.skip("Metal with FastMM support is unavailable")
-    with metal.MetalContext() as ctx:
-        yield ctx
+pytestmark = pytest.mark.usefixtures("metal_library")
 
 
 def _bits(array: np.ndarray) -> np.ndarray:
@@ -56,7 +43,7 @@ def _page_aligned_matrix(
 
 
 def _standard_ref(
-    ctx: metal.MetalContext,
+    ctx: linalg.MetalContext,
     a: np.ndarray,
     b: np.ndarray,
     c0: np.ndarray,
@@ -98,8 +85,8 @@ def _standard_ref(
     (True, 15, 36),
     (True, 18, 42),
 ])
-def test_tier1_auto_winograd_fusion1_under_memcap(
-    metal_ctx, monkeypatch, is_complex, s, cap_mb
+def test_auto_winograd_waves_under_memcap(
+    fastmm_ctx, monkeypatch, is_complex, s, cap_mb
 ):
     rng = np.random.default_rng(100 + s + (50 if is_complex else 0))
     n = 768
@@ -112,20 +99,20 @@ def test_tier1_auto_winograd_fusion1_under_memcap(
     monkeypatch.delenv("OZAKI_FASTMM_MEM_CAP_MB", raising=False)
     monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
 
-    ref = _standard_ref(metal_ctx, a, b, c0, alpha=alpha, beta=beta, s=s, is_complex=is_complex)
+    ref = _standard_ref(fastmm_ctx, a, b, c0, alpha=alpha, beta=beta, s=s, is_complex=is_complex)
     c_base = c0.copy()
-    _, base_info = metal_ctx.gemm_fastmm(
+    _, base_info = fastmm_ctx.gemm_fastmm(
         a, b, alpha=alpha, beta=beta, C=c_base, s=s, algo="auto", return_info=True
     )
     np.testing.assert_array_equal(_bits(c_base), _bits(ref))
 
     monkeypatch.setenv("OZAKI_FASTMM_MEM_CAP_MB", str(cap_mb))
     c_t1 = c0.copy()
-    _, t1_info = metal_ctx.gemm_fastmm(
+    _, t1_info = fastmm_ctx.gemm_fastmm(
         a, b, alpha=alpha, beta=beta, C=c_t1, s=s, algo="auto", return_info=True
     )
     np.testing.assert_array_equal(_bits(c_t1), _bits(ref))
-    assert t1_info["algo_used"] == fastmm.OZAKI_FASTMM_ALGO_WINOGRAD
+    assert t1_info["algo_used"] == abi.OZAKI_FASTMM_ALGO_WINOGRAD
     assert t1_info["algo_name"] == "winograd"
     assert t1_info["tensor_rank"] == 7
     assert t1_info["winograd_slices_used"] == (2 * s if is_complex else s)
@@ -141,12 +128,13 @@ def test_tier1_auto_winograd_fusion1_under_memcap(
     (False, (579, 613, 541), 16, -0.75, 0.25),
     (False, (1024, 384, 640), 14, 1.0, 0.0),
     (True, (512, 512, 512), 15, 1.0 + 0.0j, 0.0 + 0.0j),
+    (True, (515, 257, 269), 22, 1.0, -0.25j),
     (True, (512, 512, 512), 18, 0.3 - 0.7j, -0.4 + 0.2j),
     (True, (512, 512, 512), 20, -1.0 + 0.5j, 0.25 - 0.125j),
     (True, (579, 613, 541), 18, 0.3 - 0.7j, -0.4 + 0.2j),
 ])
 def test_tier2_blocked_winograd_block_dim_bit_exact(
-    metal_ctx, monkeypatch, is_complex, shape, s, alpha, beta
+    fastmm_ctx, monkeypatch, is_complex, shape, s, alpha, beta
 ):
     m, n, k = shape
     rng = np.random.default_rng(200 + m + n + k + s + (1000 if is_complex else 0))
@@ -159,17 +147,17 @@ def test_tier2_blocked_winograd_block_dim_bit_exact(
     c = c_store[:, :n]
     pad_before = _bits(c_store[:, n:]).copy()
 
-    ref = _standard_ref(metal_ctx, a, b, c, alpha=alpha, beta=beta, s=s, is_complex=is_complex)
+    ref = _standard_ref(fastmm_ctx, a, b, c, alpha=alpha, beta=beta, s=s, is_complex=is_complex)
 
     monkeypatch.delenv("OZAKI_FASTMM_MEM_CAP_MB", raising=False)
     monkeypatch.setenv("OZAKI_FASTMM_BLOCK_DIM", "256")
-    out, info = metal_ctx.gemm_fastmm(
+    out, info = fastmm_ctx.gemm_fastmm(
         a, b, alpha=alpha, beta=beta, C=c, s=s, algo="auto", return_info=True
     )
     assert out is c
     np.testing.assert_array_equal(_bits(c), _bits(ref))
     np.testing.assert_array_equal(_bits(c_store[:, n:]), pad_before)
-    assert info["algo_used"] == fastmm.OZAKI_FASTMM_ALGO_WINOGRAD
+    assert info["algo_used"] == abi.OZAKI_FASTMM_ALGO_WINOGRAD
     assert info["tensor_rank"] == 7
     assert info["winograd_slices_used"] == (2 * s if is_complex else s)
 
@@ -179,7 +167,7 @@ def test_tier2_blocked_winograd_block_dim_bit_exact(
     (True, 18, 14),
 ])
 def test_tier2_auto_triggered_by_tight_memcap(
-    metal_ctx, monkeypatch, is_complex, s, cap_mb
+    fastmm_ctx, monkeypatch, is_complex, s, cap_mb
 ):
     rng = np.random.default_rng(300 + s + (50 if is_complex else 0))
     n = 768
@@ -189,16 +177,16 @@ def test_tier2_auto_triggered_by_tight_memcap(
     alpha = (0.3 - 0.7j) if is_complex else -1.0
     beta = (-0.4 + 0.2j) if is_complex else 1.0
 
-    ref = _standard_ref(metal_ctx, a, b, c0, alpha=alpha, beta=beta, s=s, is_complex=is_complex)
+    ref = _standard_ref(fastmm_ctx, a, b, c0, alpha=alpha, beta=beta, s=s, is_complex=is_complex)
 
     monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
     monkeypatch.setenv("OZAKI_FASTMM_MEM_CAP_MB", str(cap_mb))
     c = c0.copy()
-    _, info = metal_ctx.gemm_fastmm(
+    _, info = fastmm_ctx.gemm_fastmm(
         a, b, alpha=alpha, beta=beta, C=c, s=s, algo="auto", return_info=True
     )
     np.testing.assert_array_equal(_bits(c), _bits(ref))
-    assert info["algo_used"] == fastmm.OZAKI_FASTMM_ALGO_WINOGRAD
+    assert info["algo_used"] == abi.OZAKI_FASTMM_ALGO_WINOGRAD
     assert info["tensor_rank"] == 7
     assert info["total_workspace_bytes"] <= (cap_mb << 20)
 
@@ -206,7 +194,7 @@ def test_tier2_auto_triggered_by_tight_memcap(
 @pytest.mark.parametrize("is_complex", [False, True])
 @pytest.mark.parametrize("where", ["A", "B", "C"])
 def test_tier2_late_tile_nonfinite_leaves_c_untouched(
-    metal_ctx, monkeypatch, is_complex, where
+    fastmm_ctx, monkeypatch, is_complex, where
 ):
     rng = np.random.default_rng(400 + (50 if is_complex else 0))
     n = 512
@@ -222,12 +210,12 @@ def test_tier2_late_tile_nonfinite_leaves_c_untouched(
     monkeypatch.delenv("OZAKI_FASTMM_MEM_CAP_MB", raising=False)
     monkeypatch.setenv("OZAKI_FASTMM_BLOCK_DIM", "256")
     with pytest.raises(RuntimeError, match=r"rc=-1"):
-        metal_ctx.gemm_fastmm(a, b, beta=1.0, C=c, algo="auto")
+        fastmm_ctx.gemm_fastmm(a, b, beta=1.0, C=c, algo="auto")
     np.testing.assert_array_equal(_bits(c), before)
 
 
 @pytest.mark.parametrize("is_complex", [False, True])
-def test_tier2_zero_beta_ignores_nan_c(metal_ctx, monkeypatch, is_complex):
+def test_tier2_zero_beta_ignores_nan_c(fastmm_ctx, monkeypatch, is_complex):
     rng = np.random.default_rng(450 + (50 if is_complex else 0))
     n = 512
     s = 18 if is_complex else 16
@@ -235,7 +223,7 @@ def test_tier2_zero_beta_ignores_nan_c(metal_ctx, monkeypatch, is_complex):
     b = _rand_matrix(rng, (n, n), is_complex)
     c_clean = np.zeros((n, n), dtype=np.complex128 if is_complex else np.float64)
     ref = _standard_ref(
-        metal_ctx, a, b, c_clean, alpha=1.0, beta=0.0, s=s, is_complex=is_complex
+        fastmm_ctx, a, b, c_clean, alpha=1.0, beta=0.0, s=s, is_complex=is_complex
     )
 
     c = np.full((n, n), np.nan, dtype=np.complex128 if is_complex else np.float64)
@@ -243,13 +231,13 @@ def test_tier2_zero_beta_ignores_nan_c(metal_ctx, monkeypatch, is_complex):
 
     monkeypatch.delenv("OZAKI_FASTMM_MEM_CAP_MB", raising=False)
     monkeypatch.setenv("OZAKI_FASTMM_BLOCK_DIM", "256")
-    metal_ctx.gemm_fastmm(a, b, alpha=1.0, beta=beta, C=c, s=s, algo="auto")
+    fastmm_ctx.gemm_fastmm(a, b, alpha=1.0, beta=beta, C=c, s=s, algo="auto")
     np.testing.assert_array_equal(_bits(c), _bits(ref))
 
 
 @pytest.mark.parametrize("is_complex,s", [(False, 16), (True, 18)])
 def test_tier1c_standard_fallback_and_explicit_oom(
-    metal_ctx, monkeypatch, is_complex, s
+    fastmm_ctx, monkeypatch, is_complex, s
 ):
     rng = np.random.default_rng(500 + s)
     n = 512
@@ -259,26 +247,26 @@ def test_tier1c_standard_fallback_and_explicit_oom(
     alpha = (0.3 - 0.7j) if is_complex else -1.0
     beta = (-0.4 + 0.2j) if is_complex else 1.0
 
-    ref = _standard_ref(metal_ctx, a, b, c0, alpha=alpha, beta=beta, s=s, is_complex=is_complex)
+    ref = _standard_ref(fastmm_ctx, a, b, c0, alpha=alpha, beta=beta, s=s, is_complex=is_complex)
 
     monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
     monkeypatch.setenv("OZAKI_FASTMM_MEM_CAP_MB", "1")
 
     c_auto = c0.copy()
-    _, info = metal_ctx.gemm_fastmm(
+    _, info = fastmm_ctx.gemm_fastmm(
         a, b, alpha=alpha, beta=beta, C=c_auto, s=s, algo="auto", return_info=True
     )
     np.testing.assert_array_equal(_bits(c_auto), _bits(ref))
-    assert info["algo_used"] == fastmm.OZAKI_FASTMM_ALGO_AUTO
+    assert info["algo_used"] == abi.OZAKI_FASTMM_ALGO_AUTO
     assert info["tensor_rank"] == 0
     assert info["standard_slices_used"] == (2 * s if is_complex else s)
     assert info["total_workspace_bytes"] <= (1 << 20)
 
-    for explicit_algo in ("winograd", "smirnov", "wino_smirnov"):
+    for explicit_algo in ("winograd", "smirnov"):
         c_expl = c0.copy()
         before = _bits(c_expl).copy()
         with pytest.raises(RuntimeError, match=r"rc=-2"):
-            metal_ctx.gemm_fastmm(
+            fastmm_ctx.gemm_fastmm(
                 a, b, alpha=alpha, beta=beta, C=c_expl, s=s, algo=explicit_algo
             )
         np.testing.assert_array_equal(_bits(c_expl), before)
@@ -287,13 +275,6 @@ def test_tier1c_standard_fallback_and_explicit_oom(
 @pytest.mark.parametrize("profile", ["performance", "balanced", "background"])
 @pytest.mark.parametrize("is_complex", [False, True])
 def test_resource_profiles_fastmm_bit_exact(monkeypatch, profile, is_complex):
-    try:
-        lib = metal.metal_lib()
-    except (FileNotFoundError, OSError) as exc:
-        pytest.skip(str(exc))
-    if not lib.ozaki_metal_is_available():
-        pytest.skip("Metal unavailable")
-
     monkeypatch.delenv("OZAKI_FASTMM_MEM_CAP_MB", raising=False)
     monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
 
@@ -306,7 +287,7 @@ def test_resource_profiles_fastmm_bit_exact(monkeypatch, profile, is_complex):
     alpha = (0.5 - 0.25j) if is_complex else -0.5
     beta = (0.25 + 0.125j) if is_complex else 0.75
 
-    with metal.MetalContext(profile=profile) as ctx:
+    with linalg.MetalContext(profile=profile) as ctx:
         ref = _standard_ref(ctx, a, b, c0, alpha=alpha, beta=beta, s=s, is_complex=is_complex)
         c = c0.copy()
         _, info = ctx.gemm_fastmm(
@@ -316,19 +297,11 @@ def test_resource_profiles_fastmm_bit_exact(monkeypatch, profile, is_complex):
         assert info["total_workspace_bytes"] > 0
 
 
-def test_p1_1_repeated_calls_oversized_cache_no_false_oom(monkeypatch):
-    try:
-        lib = metal.metal_lib()
-    except (FileNotFoundError, OSError) as exc:
-        pytest.skip(str(exc))
-    if not lib.ozaki_metal_is_available():
-        pytest.skip("Metal unavailable")
-
+def test_repeated_calls_oversized_cache_no_false_oom(monkeypatch):
     monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
-    monkeypatch.delenv("OZAKI_WINO_FUSED", raising=False)
 
     rng = np.random.default_rng(701)
-    with metal.MetalContext(profile="balanced") as ctx:
+    with linalg.MetalContext(profile="balanced") as ctx:
         real_seq = [
             (256, 64, 64, 5),
             (128, 512, 128, 3),
@@ -376,19 +349,11 @@ def test_p1_1_repeated_calls_oversized_cache_no_false_oom(monkeypatch):
 
 
 @pytest.mark.parametrize("profile", ["balanced", "background"])
-def test_p1_2_live_workspace_respects_cap_with_scaling_and_counters(monkeypatch, profile):
-    try:
-        lib = metal.metal_lib()
-    except (FileNotFoundError, OSError) as exc:
-        pytest.skip(str(exc))
-    if not lib.ozaki_metal_is_available():
-        pytest.skip("Metal unavailable")
-
+def test_live_workspace_respects_cap_with_scaling_and_counters(monkeypatch, profile):
     monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
-    monkeypatch.delenv("OZAKI_WINO_FUSED", raising=False)
 
     rng = np.random.default_rng(702 + len(profile))
-    with metal.MetalContext(profile=profile) as ctx:
+    with linalg.MetalContext(profile=profile) as ctx:
         a1 = _page_aligned_matrix(rng, (256, 64), False)
         b1 = _page_aligned_matrix(rng, (64, 64), False)
         c1 = _page_aligned_matrix(rng, (256, 64), False)
@@ -410,8 +375,8 @@ def test_p1_2_live_workspace_respects_cap_with_scaling_and_counters(monkeypatch,
 
 
 @pytest.mark.parametrize("is_complex,s", [(False, 16), (True, 18)])
-def test_p1_3_tier1c_infeasible_budget_returns_oom_preserves_c(
-    metal_ctx, monkeypatch, is_complex, s
+def test_tier1c_infeasible_budget_returns_oom_preserves_c(
+    fastmm_ctx, monkeypatch, is_complex, s
 ):
     m, n, k = 262144, 4, 4  # buf_mu alone is 1 MiB -> even min 3D tile > 1 MiB cap
     dtype = np.complex128 if is_complex else np.float64
@@ -423,40 +388,28 @@ def test_p1_3_tier1c_infeasible_budget_returns_oom_preserves_c(
     monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
     monkeypatch.setenv("OZAKI_FASTMM_MEM_CAP_MB", "1")
     with pytest.raises(RuntimeError, match=r"rc=-2"):
-        metal_ctx.gemm_fastmm(a, b, beta=1.0, C=c, s=s, algo="auto")
+        fastmm_ctx.gemm_fastmm(a, b, beta=1.0, C=c, s=s, algo="auto")
     np.testing.assert_array_equal(_bits(c), before)
 
 
-def test_p2_1_cold_and_warm_no_info_skips_counter_reserve(monkeypatch):
-    try:
-        lib = metal.metal_lib()
-    except (FileNotFoundError, OSError) as exc:
-        pytest.skip(str(exc))
-    if not lib.ozaki_metal_is_available():
-        pytest.skip("Metal unavailable")
-
+def test_cold_and_warm_no_info_skips_counter_reserve(monkeypatch):
     monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
     rng = np.random.default_rng(704)
 
-    with metal.MetalContext(profile="balanced") as ctx:
-        active_tile_fn = lib.ozaki_smirnov_active_tile
-        active_tile_fn.argtypes = [ct.c_void_p, ct.POINTER(ct.c_int), ct.POINTER(ct.c_int)]
-        active_tile_fn.restype = None
-        tm, tn = ct.c_int(32), ct.c_int(32)
-        active_tile_fn(ctx._ptr, ct.byref(tm), ct.byref(tn))
-        # Tile-aware boundary shape: fits 2 MiB unfused without 32 KiB counter, exceeds with it
-        m, n, k = (32, 76, 124) if tm.value >= 64 else (32, 72, 192)
+    with linalg.MetalContext(profile="balanced") as ctx:
+        # All three spans require staging. The minimum wave fits in 2 MiB
+        # with less than 32 KiB to spare, for both 32 and 64 tiles.
+        m = n = k = 200
         a = _page_aligned_matrix(rng, (m, k), False)
         b = _page_aligned_matrix(rng, (k, n), False)
         c_cold = _page_aligned_matrix(rng, (m, n), False)
         c_warm = c_cold.copy()
 
         ref = _standard_ref(ctx, a, b, c_cold.copy(), alpha=1.0, beta=0.0, s=16, is_complex=False)
-        trim_fn = lib.ozaki_smirnov_trim_workspace
+        trim_fn = abi.metal_lib().ozaki_smirnov_trim_workspace
         trim_fn.argtypes = [ct.c_void_p]
         trim_fn.restype = None
         trim_fn(ctx._ptr)
-        monkeypatch.setenv("OZAKI_WINO_FUSED", "0")
         monkeypatch.setenv("OZAKI_FASTMM_MEM_CAP_MB", "2")
         ctx.gemm_fastmm(a, b, beta=0.0, C=c_cold, s=16, algo="winograd", return_info=False)
         np.testing.assert_array_equal(_bits(c_cold), _bits(ref))
@@ -475,21 +428,14 @@ def test_p2_1_cold_and_warm_no_info_skips_counter_reserve(monkeypatch):
         np.testing.assert_array_equal(_bits(c_warm), _bits(ref))
 
 
-def test_p2_4_exact_extra_scratch_estimator_tracks_cap_tiers(monkeypatch):
-    try:
-        lib = metal.metal_lib()
-    except (FileNotFoundError, OSError) as exc:
-        pytest.skip(str(exc))
-    if not lib.ozaki_metal_is_available():
-        pytest.skip("Metal unavailable")
-
-    est_fn = lib.ozaki_fastmm_estimate_extra_scratch_bytes_ctx
+def test_exact_extra_scratch_estimator_tracks_cap_tiers(monkeypatch):
+    est_fn = abi.metal_lib().ozaki_fastmm_estimate_extra_scratch_bytes_ctx
     est_fn.argtypes = [ct.c_void_p, ct.c_int, ct.c_int, ct.c_int, ct.c_int, ct.c_int, ct.c_int]
     est_fn.restype = ct.c_uint64
 
     rng = np.random.default_rng(705)
     n = 512
-    with metal.MetalContext(profile="balanced") as ctx:
+    with linalg.MetalContext(profile="balanced") as ctx:
         for is_complex, s, tier1_cap in ((False, 16, "8"), (True, 18, "18")):
             a = _page_aligned_matrix(rng, (n, n), is_complex)
             b = _page_aligned_matrix(rng, (n, n), is_complex)
@@ -499,14 +445,14 @@ def test_p2_4_exact_extra_scratch_estimator_tracks_cap_tiers(monkeypatch):
             # Level 0 (uncapped)
             monkeypatch.delenv("OZAKI_FASTMM_MEM_CAP_MB", raising=False)
             monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
-            est_l0 = int(est_fn(ctx._ptr, n, n, n, s, z_flag, fastmm.OZAKI_FASTMM_ALGO_AUTO))
+            est_l0 = int(est_fn(ctx._ptr, n, n, n, s, z_flag, abi.OZAKI_FASTMM_ALGO_AUTO))
             _, info_l0 = ctx.gemm_fastmm(a, b, C=c, s=s, algo="auto", return_info=True)
             assert est_l0 == info_l0["peak_scratch_bytes"]
             assert est_l0 > 0
 
             # Tier 1 / escalated cap
             monkeypatch.setenv("OZAKI_FASTMM_MEM_CAP_MB", tier1_cap)
-            est_t1 = int(est_fn(ctx._ptr, n, n, n, s, z_flag, fastmm.OZAKI_FASTMM_ALGO_AUTO))
+            est_t1 = int(est_fn(ctx._ptr, n, n, n, s, z_flag, abi.OZAKI_FASTMM_ALGO_AUTO))
             _, info_t1 = ctx.gemm_fastmm(a, b, C=c, s=s, algo="auto", return_info=True)
             assert est_t1 == info_t1["peak_scratch_bytes"]
             assert est_t1 > 0
@@ -515,7 +461,7 @@ def test_p2_4_exact_extra_scratch_estimator_tracks_cap_tiers(monkeypatch):
             # Tier 2 explicit block dim
             monkeypatch.delenv("OZAKI_FASTMM_MEM_CAP_MB", raising=False)
             monkeypatch.setenv("OZAKI_FASTMM_BLOCK_DIM", "256")
-            est_t2 = int(est_fn(ctx._ptr, n, n, n, s, z_flag, fastmm.OZAKI_FASTMM_ALGO_AUTO))
+            est_t2 = int(est_fn(ctx._ptr, n, n, n, s, z_flag, abi.OZAKI_FASTMM_ALGO_AUTO))
             _, info_t2 = ctx.gemm_fastmm(a, b, C=c, s=s, algo="auto", return_info=True)
             assert est_t2 == info_t2["peak_scratch_bytes"]
             assert est_t2 > 0
@@ -523,33 +469,26 @@ def test_p2_4_exact_extra_scratch_estimator_tracks_cap_tiers(monkeypatch):
             # Tier 1C (1 MiB cap): AUTO delegates -> 0, explicit WINOGRAD infeasible -> 0 + rc=-2
             monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
             monkeypatch.setenv("OZAKI_FASTMM_MEM_CAP_MB", "1")
-            est_1c = int(est_fn(ctx._ptr, n, n, n, s, z_flag, fastmm.OZAKI_FASTMM_ALGO_AUTO))
+            est_1c = int(est_fn(ctx._ptr, n, n, n, s, z_flag, abi.OZAKI_FASTMM_ALGO_AUTO))
             _, info_1c = ctx.gemm_fastmm(a, b, C=c, s=s, algo="auto", return_info=True)
             assert est_1c == 0
             assert info_1c["peak_scratch_bytes"] == 0
             assert info_1c["tensor_rank"] == 0
             assert info_1c["total_workspace_bytes"] <= (1 << 20)
 
-            est_oom = int(est_fn(ctx._ptr, n, n, n, s, z_flag, fastmm.OZAKI_FASTMM_ALGO_WINOGRAD))
+            est_oom = int(est_fn(ctx._ptr, n, n, n, s, z_flag, abi.OZAKI_FASTMM_ALGO_WINOGRAD))
             assert est_oom == 0
             with pytest.raises(RuntimeError, match=r"rc=-2"):
                 ctx.gemm_fastmm(a, b, C=c, s=s, algo="winograd")
 
 
-def test_p1a_tier1c_cross_pool_real_complex_sequential_and_concurrent(monkeypatch):
-    try:
-        lib = metal.metal_lib()
-    except (FileNotFoundError, OSError) as exc:
-        pytest.skip(str(exc))
-    if not lib.ozaki_metal_is_available():
-        pytest.skip("Metal unavailable")
-
+def test_tier1c_cross_pool_real_complex_sequential_and_concurrent(monkeypatch):
     monkeypatch.delenv("OZAKI_FASTMM_BLOCK_DIM", raising=False)
     monkeypatch.setenv("OZAKI_FASTMM_MEM_CAP_MB", "1")
 
     n = 512
     cap = 1 << 20
-    with metal.MetalContext(profile="balanced") as ctx:
+    with linalg.MetalContext(profile="balanced") as ctx:
         # Non-page-aligned (+1 offset) views matching cross-pool probe geometry
         da = np.ones((n, n + 1), dtype=np.float64)[:, 1:]
         db = np.ones((n, n + 1), dtype=np.float64)[:, 1:]

@@ -13,17 +13,12 @@ enum {
     OZAKI_SME_MAX_CLUSTERS = 16
 };
 
-/* Execution mode for SME/NEON DGEMM & SYRK (supports Wave 2 hybrid GPU+CPU trailing). */
+/* Execution mode for SME/NEON DGEMM and SGEMM. */
 typedef enum {
     OZAKI_SME_EXEC_DEFAULT = 0, /* Full SME+NEON pool */
     OZAKI_SME_EXEC_SME3    = 1, /* Low-power SME-only (active cluster SME anchors only, <=3 on M5 Pro) */
     OZAKI_SME_EXEC_NEON    = 2  /* NEON-only (all workers run hand-tuned .S NEON microkernels, 0 SME) */
 } ozaki_sme_exec_mode_t;
-
-/* Validate raw Darwin TPIDR_EL0 samples (cpu = v & 0xfff, cluster = (v >> 12) & 0xff).
- * Pure C helper so non-SME hosts and unit tests can verify fallback guards directly. */
-bool ozaki_sme_validate_cluster_samples(const uint64_t *samples, size_t count,
-                                        size_t cpu_budget, int *out_clusters);
 
 /* Pure C timing-probe overlap validators (unit-testable on non-SME hosts too). */
 bool ozaki_sme_probe_round_overlap_ok(const uint64_t *starts, const uint64_t *ends,
@@ -31,7 +26,7 @@ bool ozaki_sme_probe_round_overlap_ok(const uint64_t *starts, const uint64_t *en
 bool ozaki_sme_probe_cross_tier_overlap_ok(const uint64_t *starts, const uint64_t *ends,
                                            int w0, int w1);
 
-/* Internal execution-mode-aware SME/NEON DGEMM & SYRK entry points. */
+/* Internal execution-mode-aware SME/NEON DGEMM and SGEMM entry points. */
 int ozaki_cpu_sme_neon_dgemm_ex(int order, int trans_a, int trans_b, int m, int n, int k,
                                 double alpha, const double *a, int lda,
                                 const double *b, int ldb, double beta, double *c, int ldc,
@@ -66,10 +61,6 @@ int ozaki_sme_neon_dgetrf_panel_fp32_guarded(
 int ozaki_sme_neon_dpotrf_panel_fp32_guarded(
     int n, double *A, int lda);
 
-int ozaki_sme_neon_syrk_lower_ex(int n, int k, double alpha, const double *A, int lda,
-                                 double beta, double *C, int ldc,
-                                 ozaki_sme_exec_mode_t exec_mode);
-
 /* Out-of-place blocked/recursive lower-triangular inversion: W = L^{-1} (ColMajor).
  * - L is strictly read-only; inactive upper entries (i<=j for unit, i<j for nonunit)
  *   are NEVER read (safe with upper U11 values or NaN canaries).
@@ -87,15 +78,16 @@ int ozaki_sme_neon_dtrtri_lower_guarded(
     int n, int unit_diag, const double *L, int ldL, double *W, int ldW,
     double cond_limit, double *out_cond_est);
 
-/* Run a barrier-capable parallel task on the persistent SME pool's worker threads
- * (workers [0..nthreads-1], where [0..tier0-1] are Super USER_INTERACTIVE cores on M5 Pro).
+/* Run a barrier-capable task on workers [0..nthreads-1] of the persistent
+ * SME pool. The task profile controls participation and worker QoS.
  * Avoids GCD <-> pthread pool contention and guarantees all nthreads are distinct OS threads.
+ * Configuration queries are safe from callbacks. Nested teams and recursive
+ * submissions to the same persistent pool are rejected before taking its lock.
  * Returns 0 on success, -1 if unavailable or pool cannot be initialized. */
 typedef void (*ozaki_sme_team_fn)(int tid, int nthreads, void *ctx);
 int ozaki_sme_run_team(int max_threads, ozaki_sme_team_fn fn, void *ctx);
 
-/* Returns the active scheduler name ("timing", "timing_fallback", "sticky", "per-tile",
- * "static_qos", "static", or "uninit"). */
+/* Timing, timing_fallback, static, or uninit. */
 const char *ozaki_sme_neon_scheduler_name(void);
 
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -139,45 +131,8 @@ void ozaki_sme_f32_rowmajor(size_t kc, const float *pack_a, const float *pack_b,
                             float *c, size_t a_groups, size_t b_groups,
                             size_t ldc, int beta_mode, float alpha, float beta);
 
-#ifdef OZAKI_SME_ABI_TEST
-int ozaki_neon_f64_test_5x8_abi(size_t kc, const double *a, const double *b,
-                                double *acc, size_t acc_ld, int continuation);
-int ozaki_neon_f64_test_6x8_abi(size_t kc, const double *a, const double *b,
-                                double *acc, size_t acc_ld, int continuation);
-int ozaki_neon_f64_test_4x8_abi(size_t kc, const double *a, const double *b,
-                                double *acc, size_t acc_ld, int continuation);
-int ozaki_neon_f32_test_5x16_abi(size_t kc, const float *a, const float *b,
-                                 float *acc, size_t acc_ld, int continuation);
-int ozaki_neon_f32_test_4x16_abi(size_t kc, const float *a, const float *b,
-                                 float *acc, size_t acc_ld, int continuation);
-int ozaki_neon_f32_test_8x8_abi(size_t kc, const float *a, const float *b,
-                                float *acc, size_t acc_ld, int continuation);
-int ozaki_sme_f64_test_probe_spin_abi(size_t iters);
-int ozaki_sme_f64_test_macro_abi(size_t kc, const double *pack_a, const double *pack_b,
-                                 double *accumulator, size_t a_groups, size_t b_groups,
-                                 size_t acc_ld, int continuation);
-int ozaki_sme_f64_test_colmajor_abi(size_t kc, const double *pack_a, const double *pack_b,
-                                    double *c, size_t a_groups, size_t b_groups,
-                                    size_t ldc, int beta_mode, double alpha, double beta);
-int ozaki_sme_f64_test_rowmajor_abi(size_t kc, const double *pack_a, const double *pack_b,
-                                    double *c, size_t a_groups, size_t b_groups,
-                                    size_t ldc, int beta_mode, double alpha, double beta);
-int ozaki_sme_f32_test_macro_abi(size_t kc, const float *pack_a, const float *pack_b,
-                                 float *accumulator, size_t a_groups, size_t b_groups,
-                                 size_t acc_ld, int continuation);
-int ozaki_sme_f32_test_colmajor_abi(size_t kc, const float *pack_a, const float *pack_b,
-                                    float *c, size_t a_groups, size_t b_groups,
-                                    size_t ldc, int beta_mode, float alpha, float beta);
-int ozaki_sme_f32_test_rowmajor_abi(size_t kc, const float *pack_a, const float *pack_b,
-                                    float *c, size_t a_groups, size_t b_groups,
-                                    size_t ldc, int beta_mode, float alpha, float beta);
-#endif
 #endif
 
-#ifdef OZAKI_PHASE56_ABLATIONS
-/* Count completed 16x16 SME microkernel calls, including K-panel continuations. */
-uint64_t ozaki_sme_neon_bench_tiles(void);
-#endif
 
 #ifdef __cplusplus
 }

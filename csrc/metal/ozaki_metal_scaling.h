@@ -63,16 +63,6 @@ struct ozaki_metal_strided_view {
     uint32_t elem_stride;  /* stride along vector (cols of op(A), rows of op(B), cols of C) in doubles */
 };
 
-/* Input buffers are the validated, shared row-major binary64 operands. This synchronous
- * stage includes device reduction/dot products and all host completion of mu/nu. */
-int ozaki_metal_gpu_shifts(
-    ozaki_metal_scaling *scaling, id<MTLCommandQueue> queue,
-    id<MTLComputePipelineState> pso_gemm_raw_block,
-    int sm, int sn, int nsg, int max_safe_k_block,
-    int M, int N, int K, id<MTLBuffer> a_f64, id<MTLBuffer> b_f64,
-    const ozaki_moduli_table_t *table, ozaki_scale_mode_t mode,
-    int32_t *mu, int32_t *nu, ozaki_metal_scaling_stats *stats = nullptr);
-
 /* Strided/transposed GPU scaling with optional pre-write C0 finiteness scan (when beta != 0).
  * FAST may reuse certified A shifts, in which case only B and C0 are scanned
  * and mu remains intact. C0 always uses the original M x N dimensions.
@@ -87,7 +77,7 @@ int ozaki_metal_gpu_shifts_strided(
     const ozaki_metal_strided_view *opt_c_finite_view, /* non-null when beta!=0: checks [M,N] C0 finite */
     const ozaki_moduli_table_t *table, ozaki_scale_mode_t mode,
     int32_t *mu, int32_t *nu, ozaki_metal_scaling_stats *stats = nullptr,
-    bool reuse_fast_a = false);
+    bool reuse_fast_a = false, uint64_t accu_budget = UINT64_MAX);
 
 /* Shared exact K-block encoding. The result is row-major [batch,M,N]. */
 bool ozaki_metal_encode_raw_k_block(
@@ -139,7 +129,7 @@ int ozaki_metal_encode_accu_scale_single_cb(
     const ozaki_metal_strided_view *opt_c_finite_view,
     const ozaki_moduli_table_t *table,
     id<MTLBuffer> buf_mu, id<MTLBuffer> buf_nu,
-    ozaki_metal_accu_scale_plan *out_plan);
+    ozaki_metal_accu_scale_plan *out_plan, uint64_t accu_budget = UINT64_MAX);
 
 /* Post-completion resolver for `ozaki_metal_encode_accu_scale_single_cb`.
  * Returns OZAKI_METAL_SCALING_OK (all done), OZAKI_METAL_SCALING_NONFINITE (C untouched),

@@ -23,7 +23,8 @@ NB_MODULE(_ozaki_mlx, m) {
          int scale_mode,
          bool transpose_a,
          bool transpose_b,
-         std::optional<mlx::core::StreamOrDevice> stream) {
+         std::optional<mlx::core::StreamOrDevice> stream,
+         int backend) {
         return ozaki::mlx_ext::fp64_matmul(
             a,
             b,
@@ -31,7 +32,8 @@ NB_MODULE(_ozaki_mlx, m) {
             scale_mode,
             transpose_a,
             transpose_b,
-            stream.has_value() ? *stream : mlx::core::StreamOrDevice{});
+            stream.value_or(mlx::core::StreamOrDevice{}),
+            backend);
       },
       "a"_a,
       "b"_a,
@@ -40,6 +42,7 @@ NB_MODULE(_ozaki_mlx, m) {
       "transpose_a"_a = false,
       "transpose_b"_a = false,
       "stream"_a = nb::none(),
+      "backend"_a = 0,
       R"pbdoc(
 Compute IEEE-754 FP64 matrix multiplication via Ozaki-II on Metal or CPU.
 

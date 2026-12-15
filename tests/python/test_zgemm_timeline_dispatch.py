@@ -9,18 +9,17 @@ import sys
 import numpy as np
 import pytest
 
-from metal_ozaki import _metal_profile as profile_abi
-from metal_ozaki._lib import OZAKI_NO_TRANS, OZAKI_ROW_MAJOR, OZAKI_SCALE_ACCU, OZAKI_SCALE_FAST
-from metal_ozaki.metal import MetalContext, metal_has_phase5_zgemm, metal_lib
-from metal_ozaki.zgemm import Complex64, ZgemmInfo, ZgemmOptions
-
-
-@pytest.fixture
-def ctx():
-    if not metal_has_phase5_zgemm():
-        pytest.skip("Metal Phase 5 ZGEMM is unavailable")
-    with MetalContext() as ctx:
-        yield ctx
+from metal_ozaki import _abi as profile_abi
+from metal_ozaki._abi import (
+    Complex64,
+    OZAKI_NO_TRANS,
+    OZAKI_ROW_MAJOR,
+    OZAKI_SCALE_ACCU,
+    OZAKI_SCALE_FAST,
+    ZgemmInfo,
+    ZgemmOptions,
+    metal_lib,
+)
 
 
 def test_dgemm_only_provider_uses_zgemm_capability(tmp_path):
@@ -45,8 +44,8 @@ void cblas_dgemm(int order, int trans_a, int trans_b, int m, int n, int k,
 import os
 import numpy as np
 import pytest
-from metal_ozaki._lib import load_lib
-from metal_ozaki.metal import MetalContext, metal_has_phase5_zgemm
+from metal_ozaki._abi import lib as load_lib
+from metal_ozaki import MetalContext, metal_is_available
 
 lib = load_lib()
 if not lib.ozaki_cpu_openblas_available() == 1:
@@ -59,7 +58,7 @@ expected = 3 if lib.ozaki_cpu_accelerate_has_zgemm() else 2
 if not lib.ozaki_cpu_resolve_auto_zgemm_backend() == expected:
     raise AssertionError("ZGEMM did not select an available provider")
 
-if metal_has_phase5_zgemm():
+if metal_is_available():
     a = np.array([[2 + 1j]])
     b = np.array([[6 + 3j]])
     c = np.array([[-99 - 99j]])

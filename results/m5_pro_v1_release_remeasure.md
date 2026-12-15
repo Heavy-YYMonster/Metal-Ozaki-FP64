@@ -1,6 +1,6 @@
 # Apple M5 Pro Final v1 Release Benchmark Archive (`v1-release-snapshot`, Unified Re-Measurement)
 
-> Commit IDs in this archive refer to the private development history; the public release corresponding to the arXiv v1 manuscript is tagged `paper-v1`.
+> The code for the arXiv v1 paper is tagged `paper-v1`.
 >
 > **Single Source of Truth** for the final v1 release unified Apple M5 Pro re-measurement (**A6**, **A8 `N=2048`**, and **B1–B9**) executed on exact final release code commit **`v1-release-snapshot`** (`v2-memcap-release`), after landing the `balanced`-profile FastMM routing/memory-cap fixes (physical working-set routing + Tier 1 `Q7_all`/2-bank caps) and passing all dual-machine (M2 + M5 Pro) build, linkage, export, sanitizer, C, and Python `-O` release gates (`1,138 passed, 10 skipped, 0 failed`).
 

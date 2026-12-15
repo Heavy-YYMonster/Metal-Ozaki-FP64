@@ -1,6 +1,6 @@
 # Apple M5 Pro Single-Commit Benchmark Archive (`v13-snapshot`, v13 Re-Measurement)
 
-> Commit IDs in this archive refer to the private development history; the public release corresponding to the arXiv v1 manuscript is tagged `paper-v1`.
+> The code for the arXiv v1 paper is tagged `paper-v1`.
 >
 > **Single Source of Truth** for arXiv v1 revision re-measurement items **B1–B14**, **B18–B19**, and the **8192³ `64×64×2sg` Raw INT8 Ceiling**. Main single-commit items **B1–B10** were measured at exact development snapshot **`v13-snapshot`** (with local Apple M2 cross-generation parity B9 verified against byte-identical `csrc/`). Section 8 records a standalone **CPU Cold-DRAM STREAM Ceiling Sensitivity Probe** run on the same M5 Pro testbed alongside the tracked STREAM benchmark (`benchmarks/phase0/bench_cpu_stream.c`, snapshot `cpu-stream-snapshot`, archived in `results/m5_pro_v12_final_updates.md`).
 

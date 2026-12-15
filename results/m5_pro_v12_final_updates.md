@@ -1,6 +1,6 @@
 # Apple M5 Pro Final Benchmark Archive (`v13-snapshot` + `cpu-stream-snapshot`)
 
-> Commit IDs in this archive refer to the private development history; the public release corresponding to the arXiv v1 manuscript is tagged `paper-v1`.
+> The code for the arXiv v1 paper is tagged `paper-v1`.
 
 ## 1. Testbed, Build & Thermal Verification
 

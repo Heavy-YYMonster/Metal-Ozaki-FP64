@@ -26,7 +26,7 @@ typedef enum {
     OZAKI_BACKEND_ACCELERATE     = 3, /* Direct-dlsym Apple Accelerate (AMX/SME) */
     OZAKI_BACKEND_OPENBLAS       = 4, /* Dynamic LP64 OpenBLAS via dlopen */
     OZAKI_BACKEND_HYBRID_GPU_CPU = 5, /* Reserved for hybrid GPU+CPU split execution */
-    OZAKI_BACKEND_CPU_SME_NEON   = 6  /* Native real FP64 SME/NEON CPU backend */
+    OZAKI_BACKEND_CPU_SME_NEON   = 6  /* Native real and complex FP64 SME/NEON */
 } ozaki_backend_t;
 
 typedef enum {
@@ -44,7 +44,7 @@ typedef enum {
  *   3. Minimal pure-C11 fallback (OZAKI_BACKEND_CPU_NEON) + one-time stderr hint
  * ============================================================================ */
 
-/* Effective process CPU worker budget, including an explicit thread override.
+/* Process CPU worker budget, narrowed by OZAKI_CPU_MAX_THREADS when lower.
  * INT_MAX indicates that the host has no automatically detected ceiling. */
 int ozaki_cpu_resource_thread_budget(void);
 

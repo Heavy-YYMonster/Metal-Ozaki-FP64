@@ -1,6 +1,6 @@
 # Numerical Evaluation Contract & Verification Gates
 
-> Locked: 2026-11-25
+> This document records the numerical criteria, experiments and design targets defined on 2026-11-25 for the paper. The error metrics still apply to v2. Historical modes such as `FIXED_MOD1` and `df32` are no longer selectable. For current algorithms see the [public headers](../csrc/include). For v2 performance thresholds see the [paired driver](../tools/bench/verify_m5_parity.py).
 
 ---
 
